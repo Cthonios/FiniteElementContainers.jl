@@ -1,6 +1,5 @@
 struct BlockColoring{IT <: Integer, IV <: AbstractVector{IT}}
   colors::IV
-  # color_offsets::IV
   color_offsets::Vector{IT}
   color_elems::IV
 end
@@ -148,6 +147,10 @@ end
 
 function get_elements_by_color(coloring::MeshColoring, block::Integer, c::Integer)
     return get_elements_by_color(coloring.blocks[block], c)
+end
+
+function num_colors(coloring::MeshColoring)
+  return coloring.num_colors
 end
 
 function validate_coloring(mesh::AbstractMesh, mc::MeshColoring; verbose::Bool = false)

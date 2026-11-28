@@ -33,30 +33,33 @@ function assemble_matrix_free_action!(
   V = p.hvp_scratch_field
   _update_for_assembly!(p, dof, Uu, Vu)
   conns = fspace.elem_conns
-  foreach_block(fspace, p) do physics, ref_fe, b
-    _assemble_block_matrix_free_action!(
-      storage,
-      conns,
-      func_action,
-      b,
-      physics, ref_fe,
-      X, t, Δt,
-      U, U_old, V,
-      p.state_old, p.state_new, p.properties;
-      gpu_block_size = ASSEMBLE_MATRIX_FREE_ACTION_GPU_BLOCK_SIZE
-    )
+  backend = KA.get_backend(storage)
+  for color in 1:num_colors(fspace)
+    foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
+      _assemble_block_matrix_free_action!(
+        storage,
+        func_action,
+        b,
+        physics,
+        t, Δt,
+        p.properties, p.state_old, p.state_new,
+        block_elem_ids, conns, ref_fe, X, U, U_old, V,
+        gpu_block_size = ASSEMBLE_MATRIX_FREE_ACTION_GPU_BLOCK_SIZE
+      )
+    end
+    KA.synchronize(backend)
   end
 end
 
 function _assemble_block_matrix_free_action!(
   field::AbstractField,
-  conns_all,
   func_action::Function,
   b::Int,
-  physics::AbstractPhysics, ref_fe::ReferenceFE,
-  X::AbstractField, t::T, Δt::T,
-  U::Solution, U_old::Solution, V::Solution,
-  state_old::StateVariableField, state_new::StateVariableField, props::AbstractArray;
+  physics::AbstractPhysics,
+  t::T, Δt::T,
+  props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
+  block_elem_ids, conns_all, ref_fe::ReferenceFE, 
+  X::AbstractField, U::Solution, U_old::Solution, V::Solution;
   gpu_block_size = 256
 ) where {
   T        <: Number,
@@ -64,7 +67,7 @@ function _assemble_block_matrix_free_action!(
 }
   conns = conns_all.data
   coffset = block_offset(conns_all, b)
-  foreach_element(conns_all, b; block_size = gpu_block_size) do e
+  foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
     x_el, u_el, u_el_old, v_el = element_level_fields(ref_fe, conn, X, U, U_old, V)
     props_el = properties(props, e, b)
@@ -146,18 +149,21 @@ function assemble_matrix_free_action_full!(
   V = p.hvp_scratch_field
   _update_for_assembly_full!(p, U_full, v_full)
   conns = fspace.elem_conns
-  foreach_block(fspace, p) do physics, ref_fe, b
-    _assemble_block_matrix_free_action!(
-      storage,
-      conns,
-      func_action,
-      b,
-      physics, ref_fe,
-      X, t, Δt,
-      U, U_old, V,
-      p.state_old, p.state_new, p.properties;
-      gpu_block_size = ASSEMBLE_MATRIX_FREE_ACTION_GPU_BLOCK_SIZE
-    )
+  backend = KA.get_backend(storage)
+  for color in 1:num_colors(fspace)
+    foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
+      _assemble_block_matrix_free_action!(
+        storage,
+        func_action,
+        b,
+        physics,
+        t, Δt,
+        p.properties, p.state_old, p.state_new,
+        block_elem_ids, conns, ref_fe, X, U, U_old, V;
+        gpu_block_size = ASSEMBLE_MATRIX_FREE_ACTION_GPU_BLOCK_SIZE
+      )
+    end
+    KA.synchronize(backend)
   end
   # The free-DOF entry point above relies on `p.hvp_scratch_field`'s BC
   # slots being zero (it never writes them, and the kernel reads them as
@@ -205,44 +211,49 @@ function assemble_matrix_action!(
   V = p.hvp_scratch_field
   _update_for_assembly!(p, dof, Uu, Vu)
   conns = fspace.elem_conns
-  foreach_block(fspace, p) do physics, ref_fe, b
-    if use_inplace_methods
-      _assemble_block_matrix_action!(
-        storage,
-        func,
-        b,
-        physics,
-        t, Δt,
-        p.properties, p.state_old, p.state_new,
-        conns,
-        ref_fe, X, U, U_old, V;
-        gpu_block_size = ASSEMBLE_MATRIX_ACTION_GPU_BLOCK_SIZE
-      )
-    else
-      _assemble_block_matrix_action!(
-        storage,
-        conns,
-        func,
-        b,
-        physics, ref_fe,
-        X, t, Δt,
-        U, U_old, V,
-        p.state_old, p.state_new, p.properties;
-        gpu_block_size = ASSEMBLE_MATRIX_ACTION_GPU_BLOCK_SIZE
-      )
+  return_type = AssembledMatrix()
+  backend = KA.get_backend(storage)
+  for color in 1:num_colors(fspace)
+    foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
+      if use_inplace_methods
+        _assemble_block_matrix_action!(
+          storage,
+          func,
+          b,
+          physics,
+          t, Δt,
+          p.properties, p.state_old, p.state_new,
+          block_elem_ids, conns, ref_fe, X, U, U_old, V;
+          gpu_block_size = ASSEMBLE_MATRIX_ACTION_GPU_BLOCK_SIZE
+        )
+      else
+        _assemble_block_matrix_action!(
+          storage,
+          func,
+          b,
+          physics,
+          t, Δt,
+          p.properties, p.state_old, p.state_new,
+          block_elem_ids, conns, ref_fe, X, U, U_old, V,
+          return_type;
+          gpu_block_size = ASSEMBLE_MATRIX_ACTION_GPU_BLOCK_SIZE
+        )
+      end
     end
+    KA.synchronize(backend)
   end
 end
 
 function _assemble_block_matrix_action!(
   field::AbstractField, 
-  conns_all,
   func::Function,
   b::Int,
-  physics::AbstractPhysics, ref_fe::ReferenceFE,
-  X::AbstractField, t::T, Δt::T,
-  U::Solution, U_old::Solution, V::Solution,
-  state_old::StateVariableField, state_new::StateVariableField, props::AbstractArray;
+  physics::AbstractPhysics,
+  t::T, Δt::T,
+  props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
+  block_elem_ids, conns_all, ref_fe::ReferenceFE,
+  X::AbstractField, U::Solution, U_old::Solution, V::Solution,
+  return_type;
   gpu_block_size = 256
 ) where {
   T        <: Number,
@@ -250,12 +261,12 @@ function _assemble_block_matrix_action!(
 }
   conns = conns_all.data
   coffset = block_offset(conns_all, b)
-  foreach_element(conns_all, b; block_size = gpu_block_size) do e
+  foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
     x_el, u_el, u_el_old, v_el = element_level_fields(ref_fe, conn, X, U, U_old, V)
     props_el = properties(props, e, b)
     K_el = _element_quantity(
-      assembly_granularity(physics), AssembledMatrix(), field, func, physics, ref_fe,
+      assembly_granularity(physics), return_type, field, func, physics, ref_fe,
       x_el, t, Δt, u_el, u_el_old, state_old, state_new, e, b, props_el, U)
     Kv_el = K_el * v_el
 
@@ -270,7 +281,7 @@ function _assemble_block_matrix_action!(
   physics::AbstractPhysics,
   t::T, Δt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  conns_all, ref_fe::ReferenceFE,
+  block_elem_ids, conns_all, ref_fe::ReferenceFE,
   X::AbstractField, U::Solution, U_old::Solution, V::Solution;
   gpu_block_size = 256
 ) where {
@@ -280,7 +291,7 @@ function _assemble_block_matrix_action!(
   _check_element_assembly_supported(physics, "_assemble_block_matrix_action!")
   conns = conns_all.data
   coffset = block_offset(conns_all, b)
-  foreach_element(conns_all, b; block_size = gpu_block_size) do e
+  foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
     x_el, u_el, u_el_old, v_el = element_level_fields(ref_fe, conn, X, U, U_old, V)
     props_el = properties(props, e, b)

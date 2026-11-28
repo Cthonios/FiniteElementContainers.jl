@@ -32,13 +32,12 @@ function assemble_quadrature_quantity!(
   foreach_block(fspace, p) do physics, ref_fe, b
     _assemble_block!(
       block_view(storage, b),
-      conns, 
       func,
       b,
-      physics, ref_fe,
-      X, t, Δt,
-      U, U_old,
-      p.state_old, p.state_new, p.properties,
+      physics,
+      t, Δt,
+      p.properties, p.state_old, p.state_new,
+      conns, ref_fe, X, U, U_old,
       return_type;
       gpu_block_size = ASSEMBLE_QUADRATURE_QUANTITY_GPU_BLOCK_SIZE
     )
@@ -71,13 +70,12 @@ function assemble_quadrature_quantity!(
   ))
     _assemble_block!(
       block_storage,
-      conns,
       func,
       b,
-      block_physics, ref_fe,
-      X, t, Δt,
-      U, U_old,
-      p.state_old, p.state_new, p.properties,
+      block_physics,
+      t, Δt,
+      p.properties, p.state_old, p.state_new,
+      conns, ref_fe, X, U, U_old,
       return_type;
       gpu_block_size = ASSEMBLE_QUADRATURE_QUANTITY_GPU_BLOCK_SIZE
     )

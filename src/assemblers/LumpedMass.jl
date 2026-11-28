@@ -41,19 +41,22 @@ function assemble_lumped_mass!(
   _update_for_assembly!(p, dof, Uu)
   return_type = AssembledVector()
   conns = fspace.elem_conns
-  foreach_block(fspace, p) do physics, ref_fe, b
-    _assemble_block!(
-      storage,
-      conns,
-      func,
-      b,
-      physics, ref_fe,
-      X, t, Δt,
-      U, U_old,
-      p.state_old, p.state_new, p.properties,
-      return_type;
-      gpu_block_size = ASSEMBLE_LUMPED_MASS_GPU_BLOCK_SIZE
-    )
+  backend = KA.get_backend(storage)
+  for color in 1:num_colors(fspace)
+    foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
+      _assemble_vector_block!(
+        storage,
+        func,
+        b,
+        physics,
+        t, Δt,
+        p.properties, p.state_old, p.state_new,
+        block_elem_ids, conns, ref_fe, X, U, U_old,
+        return_type;
+        gpu_block_size = ASSEMBLE_LUMPED_MASS_GPU_BLOCK_SIZE
+      )
+    end
+    KA.synchronize(backend)
   end
   return nothing
 end

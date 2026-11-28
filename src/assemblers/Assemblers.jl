@@ -464,13 +464,13 @@ end
 
 function _assemble_block!(
   field,
-  conns_all,
   func::Function,
   b::Int, # block index
-  physics::AbstractPhysics, ref_fe::ReferenceFE,
-  X::AbstractField, t::T, dt::T,
-  U::Solution, U_old::Solution, 
-  state_old::StateVariableField, state_new::StateVariableField, props::PropertyField,
+  physics::AbstractPhysics, #ref_fe::ReferenceFE,
+  t::T, dt::T,
+  props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
+  conns_all, ref_fe::ReferenceFE,
+  X::AbstractField, U::Solution, U_old::Solution, 
   return_type::R;
   gpu_block_size = 256
 ) where {
@@ -486,7 +486,8 @@ function _assemble_block!(
     props_el = properties(props, e, b)
     val_el = _element_quantity(
       assembly_granularity(physics), return_type, field, func, physics, ref_fe,
-      x_el, t, dt, u_el, u_el_old, state_old, state_new, e, b, props_el, U)
+      x_el, t, dt, u_el, u_el_old, state_old, state_new, e, b, props_el, U
+    )
     _assemble_element!(field, val_el, conn, e)
   end
 end
@@ -558,6 +559,8 @@ include("MatrixFreeAssembler.jl")
 include("SparseMatrixAssembler.jl")
 
 # methods
+include("Vector.jl")
+
 include("Diagonal.jl")
 include("LumpedMass.jl")
 include("Matrix.jl")
@@ -565,5 +568,4 @@ include("MatrixAction.jl")
 include("QuadratureQuantity.jl")
 include("Source.jl")
 include("Utils.jl")
-include("Vector.jl")
 include("WeaklyEnforcedBCs.jl")
