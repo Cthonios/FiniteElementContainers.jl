@@ -355,8 +355,16 @@ function coordinates(fspace::FunctionSpace)
   return fspace.coords
 end
 
+function get_elements_by_color(fspace::FunctionSpace, block::Integer, color::Integer)
+  return get_elements_by_color(fspace.elem_colors, block, color)
+end
+
 function num_blocks(fspace::FunctionSpace)
   return num_blocks(fspace.elem_conns)
+end
+
+function num_colors(fspace::FunctionSpace)
+  return num_colors(fspace.elem_colors)
 end
 
 function num_elements(fspace::FunctionSpace, b::Int)

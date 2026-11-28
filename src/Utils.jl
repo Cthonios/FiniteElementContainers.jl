@@ -133,6 +133,8 @@ function fec_foraxes(
 end
 
 # this one only does the right thing when physics is a namedtuple
+# this one is useful for assemblers that don't need atomic locks
+# like quadrature quantities and coo stiffness/mass representations
 @generated function foreach_block(
     f,
     fspace::FunctionSpace,
@@ -145,6 +147,31 @@ end
     for k in 1:N
         push!(stmts.args, quote
             f(
+                values(p.physics)[$k],
+                block_reference_element(fspace, $k), $k
+            )
+        end)
+    end
+    return stmts
+end
+
+# this one only does the right thing when physics is a namedtuple
+# this one is useful for assemblers that normally need locks
+# like vectors, diagonals, lumped mass, matrix actions
+@generated function foreach_block(
+    f,
+    color::Integer,
+    fspace::FunctionSpace,
+    p::Parameters
+)
+    stmts = Expr(:block)
+    # NOTE need to grab one of the NamedTuple types to get the field count
+    physics_type = fieldtype(p, :physics)
+    N = fieldcount(physics_type)
+    for k in 1:N
+        push!(stmts.args, quote
+            f(
+                get_elements_by_color(fspace, $k, color),
                 values(p.physics)[$k],
                 block_reference_element(fspace, $k), $k
             )
@@ -178,15 +205,33 @@ end
     end
     quote $(exprs...) end
 end
-# function foreach_block(
-#     f,
-#     fspace,
-#     p::TypeStableParameters
-# )
-#     for b in 1:num_blocks(fspace)
-#         f(p.physics[b], p.properties[b], block_reference_element(fspace, b), b)
-#     end
-# end
+
+@generated function foreach_block(
+    f,
+    color::Integer,
+    fspace::FunctionSpace{B, IT, IV, BTRE, C, R},
+    p::TypeStableParameters
+) where {B, IT, IV, BTRE, C, R}
+    exprs = map(1:MAX_BLOCKS) do i
+        # For each slot i, generate a branch over ALL possible ref_fe indices
+        # block_to_ref_fe_id[i] == -1 means inactive block
+        # Otherwise it's 1..length(REFS) — enumerate them all statically
+        n_refs = length(BTRE.parameters)
+        ref_dispatches = map(1:n_refs) do j
+            quote
+                if fspace.block_to_ref_fe_id[$i] == $j
+                    f(get_elements_by_color(fspace, $i, color), p.physics[$i], fspace.ref_fes[$j], $i)
+                end
+            end
+        end
+        quote
+            if fspace.block_to_ref_fe_id[$i] != -1
+                $(ref_dispatches...)
+            end
+        end
+    end
+    quote $(exprs...) end
+end
 
 # assumes ref_fes is a namedtuple
 @generated function foreach_block(
@@ -233,10 +278,24 @@ end
 end
 
 """
-takes in connectivity and element id
+takes in element colors and block id
 """
 function foreach_element(
-    f, conns, block_id,
+    f, colors, block_id,
+    backend = KA.get_backend(colors);
+    max_tasks = Threads.nthreads(),
+    min_elems = 1,
+    # GPU settings
+    block_size = 256
+)
+    _fec_forindices(backend, f, colors, block_size, max_tasks, min_elems)
+end
+
+"""
+takes in connectivity and block id
+"""
+function foreach_element(
+    f, conns::Connectivity, block_id,
     backend = KA.get_backend(conns.data);
     max_tasks = Threads.nthreads(),
     min_elems = 1,

@@ -19,13 +19,12 @@ function assemble_scalar_enzyme_safe!(
     _assemble_scalar_block_enzyme_safe!(
       KA.CPU(),
       block_view(storage, b),
-      conns, 
       func,
       b,
-      block_physics, ref_fe,
-      X, t, Δt,
-      U, U_old,
-      p.state_old, p.state_new, p.properties,
+      block_physics,
+      t, Δt,
+      p.properties, p.state_old, p.state_new,
+      conns, ref_fe, X, U, U_old,
       return_type
     )
   end
@@ -34,13 +33,12 @@ end
 function _assemble_scalar_block_enzyme_safe!(
   ::KA.CPU,
   field,
-  conns_all,
   func::Function,
   b::Int,
-  physics::AbstractPhysics, ref_fe::ReferenceFE,
-  X::AbstractField, t::T, dt::T,
-  U::Solution, U_old::Solution, 
-  state_old::StateVariableField, state_new::StateVariableField, props::PropertyField,
+  physics::AbstractPhysics,
+  t::T, dt::T,
+  props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
+  conns_all, ref_fe::ReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
   return_type::R
 ) where {
   T        <: Number,
@@ -104,13 +102,12 @@ function assemble_vector_enzyme_safe!(
     _assemble_vector_block_enzyme_safe!(
       KA.CPU(),
       storage,
-      conns,
       func,
       b,
-      block_physics, ref_fe,
-      X, t, Δt,
-      U, U_old,
-      p.state_old, p.state_new, p.properties
+      block_physics,
+      t, Δt,
+      p.properties, p.state_old, p.state_new,
+      conns, ref_fe, X, U, U_old
     )
   end
   
@@ -128,13 +125,12 @@ TODO add state variables and physics properties
 function _assemble_vector_block_enzyme_safe!(
   ::KA.CPU,
   field,
-  conns_all,
   func::Function,
   b::Int,
-  physics::AbstractPhysics, ref_fe::ReferenceFE,
-  X::AbstractField, t::T, dt::T,
-  U::Solution, U_old::Solution, 
-  state_old::StateVariableField, state_new::StateVariableField, props::PropertyField,
+  physics::AbstractPhysics,
+  t::T, dt::T,
+  props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
+  conns_all, ref_fe::ReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
 ) where {
   T        <: Number,
   Solution <: AbstractField
