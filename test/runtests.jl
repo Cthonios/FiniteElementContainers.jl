@@ -12,6 +12,7 @@ import LinearAlgebra: diag
 using Adapt
 using Exodus
 using FiniteElementContainers
+using Gmsh
 using Krylov
 using LinearAlgebra
 using ReferenceFiniteElements
@@ -21,12 +22,9 @@ using StaticArrays
 using Tensors
 using Test
 
-TEST_GPU = false
-
 # different convenience flags for testing all
 # extensions with different backends
 if "--test-amdgpu-all" in ARGS
-    TEST_GPU = true
     push!(ARGS, "--test-amdgpu")
     push!(ARGS, "--test-apps")
     push!(ARGS, "--test-gmsh")
@@ -40,7 +38,6 @@ if "--test-cpu-all" in ARGS
 end
 
 if "--test-cuda-all" in ARGS
-    TEST_GPU = true
     push!(ARGS, "--test-apps")
     push!(ARGS, "--test-cuda")
     push!(ARGS, "--test-gmsh")
@@ -51,7 +48,6 @@ end
 # backends/extensions
 if "--test-amdgpu" in ARGS
     @eval using AMDGPU
-    TEST_GPU = true
 end
 if "--test-apps" in ARGS
     @eval import FiniteElementContainers.AppTools as AT
@@ -59,9 +55,7 @@ if "--test-apps" in ARGS
 end
 if "--test-cuda" in ARGS
     @eval using CUDA
-    TEST_GPU = true
 end
-if "--test-gmsh" in ARGS @eval using Gmsh end
 if "--test-mpi" in ARGS @eval using PartitionedArrays end
 
 include("TestUtils.jl")
@@ -69,26 +63,15 @@ include("TestUtils.jl")
 backends = _get_backends()
 
 # common physics
-include("mechanics/TestMechanicsCommon.jl")
-include("poisson/TestPoissonCommon.jl")
+include("physics/Mechanics.jl")
+include("physics//Poisson.jl")
 
 # common tests
-include("unit_tests/TestAssemblers.jl")
-include("unit_tests/TestBCs.jl")
-include("unit_tests/TestBlockOrdering.jl")
-include("unit_tests/TestDofManagers.jl")
-include("unit_tests/TestElementAssembly.jl")
-include("unit_tests/TestExpressions.jl")
-include("unit_tests/TestFields.jl")
-include("unit_tests/TestFormulations.jl")
-include("unit_tests/TestFunctions.jl")
-include("unit_tests/TestFunctionSpaces.jl")
-include("unit_tests/TestICs.jl")
-include("unit_tests/TestIntegrals.jl")
-include("unit_tests/TestMesh.jl")
-include("unit_tests/TestPhysics.jl")
-include("unit_tests/TestPreferences.jl")
-include("unit_tests/TestTetra15.jl")
+if "--regression-tests" in ARGS
+    @eval include("regression_tests/TestRegressionTests.jl")
+else
+    @eval include("unit_tests/TestUnitTests.jl")
+end
 
 if "--test-apps" in ARGS
     @eval include("unit_tests/TestAppTools.jl")
