@@ -4,6 +4,7 @@ import FiniteElementContainers: BCBookKeeping
 import FiniteElementContainers.EntityNameNotProvidedError as E1
 import FiniteElementContainers.UnsureEntityTypeError as E2
 import FiniteElementContainers.VariableNameNotFoundError as E3
+import FiniteElementContainers.AppTools as AT
 import FiniteElementContainers.AppTools: EXPR_WIDTH
 import FiniteElementContainers.Expressions: ScalarExpressionFunction
 import FiniteElementContainers.Expressions: VectorExpressionFunction
@@ -15,6 +16,7 @@ using FiniteElementContainers
 using Gmsh
 using Krylov
 using LinearAlgebra
+using PartitionedArrays
 using ReferenceFiniteElements
 using SparseArrays
 using SparseMatricesCSR
@@ -87,10 +89,5 @@ if "--unit-tests" in ARGS
 end
 
 # extensions
-if "--test-apps" in ARGS
-    @eval include("unit_tests/TestAppTools.jl")
-end
-
-if "--test-mpi" in ARGS
-    @eval include("ext/TestPartitionedArraysExt.jl")
-end
+include("unit_tests/TestAppTools.jl")
+include("ext/TestPartitionedArraysExt.jl")

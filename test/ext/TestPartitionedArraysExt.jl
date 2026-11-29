@@ -1,4 +1,4 @@
-function test_partitioned_arrays_ext()
+function test_partitioned_arrays_ext(distribute)
     mktempdir() do dir
         if !Sys.iswindows()
             f(X, _) = 2. * π^2 * sin(2π * X[1]) * sin(2π * X[2])
@@ -8,7 +8,7 @@ function test_partitioned_arrays_ext()
 
             num_dofs = 1
             num_ranks = 4
-            distribute = identity
+            # distribute = identity
             # distribute = distribute_with_mpi
             ranks = distribute(LinearIndices((num_ranks,)))
 
@@ -60,5 +60,9 @@ function test_partitioned_arrays_ext()
 end
 
 @testset "PartitionedArraysExt" begin
-    test_partitioned_arrays_ext()
+    test_partitioned_arrays_ext(identity)
+
+    if "--test-mpi" in ARGS
+        test_partitioned_arrays_ext(distribute_with_mpi)
+    end
 end

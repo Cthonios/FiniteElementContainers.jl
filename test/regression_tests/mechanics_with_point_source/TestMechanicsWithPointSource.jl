@@ -1,12 +1,4 @@
-@testitem "BCs - test_point_sources" setup=[BCHelper] begin
-    if "--test-amdgpu" in ARGS @eval using AMDGPU end
-    if "--test-cuda" in ARGS @eval using CUDA end
-    using FiniteElementContainers
-    using Tensors
-    using Test
-    include("../mechanics/TestMechanicsCommon.jl")
-    # backends = _get_backends()
-
+function test_mechanics_with_point_source()
     mesh_file = Base.source_dir() * "/cube.g"
     output_file = Base.source_dir() * "/cube.e"
 
@@ -63,4 +55,8 @@
     # @test mean(U[1, :]) ≈ -0.125 rtol=1e-6
     # @test mean(U[2, :]) ≈ -0.125 rtol=1e-6
     # @test mean(U[3, :]) ≈ 0.5 rtol=1e-6
+end
+
+@testset "Regression test - mechanics with point source" begin
+    test_mechanics_with_point_source()
 end

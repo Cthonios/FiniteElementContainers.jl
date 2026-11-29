@@ -13,7 +13,7 @@ variables = ["x", "y"]
 
 [mesh]
 dimension = 2
-"file path" = "poisson/poisson.g"
+"file path" = "mesh/square_quad_mesh.g"
 "file type" = "exodus"
 
 [["initial conditions"]]

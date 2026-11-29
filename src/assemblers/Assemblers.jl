@@ -419,8 +419,11 @@ function residual(asm::AbstractAssembler)
     else
       # need to adjust for PBCs
       dof = asm.dof
-      for (side_a_dof, side_b_dof) in zip(dof.periodic_side_a_dofs, dof.periodic_side_b_dofs)
-        asm.residual_storage[side_a_dof] += asm.residual_storage[side_b_dof]
+      side_as = dof.periodic_side_a_dofs
+      side_bs = dof.periodic_side_b_dofs
+      res_storage = asm.residual_storage
+      fec_foreach(side_as) do n
+        fec_atomic_add!(res_storage, side_as[n], res_storage[side_bs[n]])
       end
 
       extract_field_unknowns!(

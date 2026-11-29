@@ -1,13 +1,15 @@
+using AMDGPU
 using Exodus
 using FiniteElementContainers
 using Krylov
 using LinearAlgebra
 using SparseArrays
 
-include("../../test/poisson/TestPoissonCommon.jl")
+include("../../test/physics/Poisson.jl")
+dev = rocm
 
 # function simulation()
-mesh_file = dirname(dirname(Base.source_dir())) * "/test/poisson/poisson.g"
+mesh_file = dirname(dirname(Base.source_dir())) * "/test/mesh/square_quad_mesh.g"
 output_file = "output-poisson-periodic.e"
 
 u_analytic(x) = cos(2π*x[1]) + 0.5*cos(4π*x[2]) + 0.25*sin(2π*x[1])*sin(4π*x[2])
@@ -33,10 +35,20 @@ pbcs = PeriodicBC[
     PeriodicBC("u", "y", zero_func, "sset_4", "sset_2")
 ]
 p = create_parameters(mesh, asm, physics, props; periodic_bcs = pbcs)
+
+if dev != cpu
+    p = p |> dev
+    asm = asm |> dev 
+end
+
 # U = create_unknowns(dof)
 solver = NewtonSolver(IterativeLinearSolver(asm, :cg))
 integrator = QuasiStaticIntegrator(solver)
 evolve!(integrator, p)
+
+if dev != cpu
+    p = p |> cpu
+end
 
 # display(Uu)
 U = p.field

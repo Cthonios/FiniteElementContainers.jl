@@ -3,6 +3,7 @@ include("laplace_mixed_dirichlet_and_neumann/TestLaplaceMixedDirichletAndNeumann
 include("laplace_neumann/TestLaplaceNeumann.jl")
 
 include("mechanics/TestMechanics.jl")
+include("mechanics_with_point_source/TestMechanicsWithPointSource.jl")
 
 include("poisson_dirichlet/TestPoissonDirichlet.jl")
 include("poisson_mixed_dirichlet_and_neumann/TestPoissonMixedDirichletAndNeumann.jl")

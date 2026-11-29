@@ -206,7 +206,7 @@ function test_dirichlet_expression_function_compile_in_gpu(mesh)
   gpu_backends = filter(!=(cpu), backends)
   isempty(gpu_backends) && return nothing
 
-  mesh = UnstructuredMesh("poisson/poisson.g")
+  mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
   V = FunctionSpace(mesh, H1Field, Lagrange)
   u = ScalarFunction(V, "u")
   physics = Poisson((X, _) -> 0.0)
@@ -271,8 +271,6 @@ function test_neumann_bc_input()
   @test bc.sset_name == "my_sset"
   @test typeof(bc.func) == typeof(dummy_func_2)
 end
-
-
 
 # neumann bc tests below
 function test_neumann_bcs_init(mesh, fspace)

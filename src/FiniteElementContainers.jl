@@ -301,7 +301,7 @@ include("AppTools.jl")
         # setup in order of normal operations
 
         # different physics
-        mesh = UnstructuredMesh("test/poisson/multi_block_mesh_quad4_tri3.g")
+        mesh = UnstructuredMesh("test/mesh/multi_block_mesh_quad4_tri3.g")
 
         # different function spaces
         V = FunctionSpace(mesh, H1Field, Lagrange)
