@@ -1,5 +1,5 @@
 function _assembler_helper_mechanics()
-  mesh_file = "./poisson/multi_block_mesh_quad4_tri3.g"
+  mesh_file = "./mesh/multi_block_mesh_quad4_tri3.g"
   mesh = UnstructuredMesh(mesh_file)
   V = FunctionSpace(mesh, H1Field, Lagrange)
   physics = Mechanics(PlaneStrain())
@@ -11,7 +11,7 @@ function _assembler_helper_mechanics()
 end
 
 function _assembler_helper_poisson()
-  mesh_file = "./poisson/multi_block_mesh_quad4_tri3.g"
+  mesh_file = "./mesh/multi_block_mesh_quad4_tri3.g"
   mesh = UnstructuredMesh(mesh_file)
   V = FunctionSpace(mesh, H1Field, Lagrange) 
   f(X, _) = 2. * π^2 * sin(π * X[1]) * sin(π * X[2])
