@@ -1,4 +1,4 @@
-@testitem "Functions - test_functions" begin
+function test_functions()
   mesh = UnstructuredMesh("poisson/poisson.g")
   fspace = FunctionSpace(mesh, H1Field, Lagrange)
 
@@ -39,4 +39,8 @@
   @show u
   @test length(u) == 3
   @test names(u) == ("u_x", "u_y", "t")
+end
+
+@testset "Functions" begin
+  test_functions()
 end

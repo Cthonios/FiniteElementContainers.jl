@@ -1,6 +1,4 @@
-@testitem "AppTools - CLIArg" begin
-    import FiniteElementContainers.AppTools as AT
-
+function test_app_tools_cliarg()
     # default simple behavior
     arg = AT.CLIArg("--input-file")
     @test arg.has_default == false
@@ -41,9 +39,7 @@
     @test arg.short_name == "-i"
 end
 
-@testitem "AppTools - CLIArgParser" begin
-    import FiniteElementContainers.AppTools as AT
-
+function test_app_cliarg_parser()
     # default with no other args
     args = [
         "--input-file", "input-file.toml",
@@ -110,8 +106,7 @@ end
     # @test_throws AssertionError AT.parse!(parser, args)
 end
 
-@testitem "AppTools - SimpleApp - toml input" begin
-    import FiniteElementContainers.AppTools as AT
+function test_app_toml_input()
     args = [
         "--input-file", "input-file.toml",
         "--log-file", "log.log",
@@ -127,8 +122,7 @@ end
     # sim = AT.setup(app, args)
 end
 
-@testitem "AppTools - SimpleApp - yaml input" begin
-    import FiniteElementContainers.AppTools as AT
+function test_app_yaml_input()
     # currently failing on windows for some reason...
     if !Sys.iswindows()
         args = [
@@ -147,8 +141,7 @@ end
     end
 end
 
-@testitem "AppTools - generate/build/run app" begin
-    import FiniteElementContainers.AppTools as AT
+function test_app_generate_build_run()
     if isdir("MyApp/")
         rm("MyApp/"; force = true, recursive = true)
     end
@@ -170,4 +163,12 @@ end
     @test isdir("app_dir/MyApp/src")
     @test isfile("app_dir/MyApp/src/MyApp.jl")
     rm("app_dir"; force = true, recursive = true)
+end
+
+@testset "AppTools" begin
+    test_app_tools_cliarg()
+    test_app_cliarg_parser()
+    test_app_toml_input()
+    test_app_yaml_input()
+    test_app_generate_build_run()
 end

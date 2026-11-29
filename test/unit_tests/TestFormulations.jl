@@ -1,7 +1,4 @@
-@testitem "Formulations - test_plane_strain" begin
-  using ReferenceFiniteElements
-  using StaticArrays
-  using Tensors
+function test_plane_strain()
   X = SMatrix{2, 4, Float64, 8}([
     0.0 0.0;
     1.0 0.0;
@@ -144,10 +141,7 @@
   @test all(BSv .≈ storage.data)
 end 
 
-@testitem "Formulations - test_three_dimensional" begin
-  using ReferenceFiniteElements
-  using StaticArrays
-  using Tensors
+function test_three_dimensional()
   A_q = Tensor{4, 3, Float64, 81}(reshape(1:81, 9, 9)')
   X = SMatrix{3, 8, Float64, 24}([
     0.0 0.0 0.0;
@@ -348,4 +342,9 @@ end
   scatter_with_symmetric_gradients!(storage, form, 1, conns, ∇N_X, S)
 
   @test all(BSv .≈ storage.data)
+end
+
+@testset "Formulations" begin
+  test_plane_strain()
+  test_three_dimensional()
 end

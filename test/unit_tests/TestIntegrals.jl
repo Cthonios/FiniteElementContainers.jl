@@ -1,5 +1,6 @@
-@testitem "Integrals - test_scalar_integral" begin
-    include("poisson/TestPoissonCommon.jl")
+# @testitem "Integrals - test_scalar_integral" begin
+#     include("poisson/TestPoissonCommon.jl")
+function test_scalar_integral()
     mesh_file = "./poisson/poisson.g"
     mesh = UnstructuredMesh(mesh_file)
     V = FunctionSpace(mesh, H1Field, Lagrange)
@@ -9,4 +10,8 @@
     physics = Poisson(f)
     integral = FiniteElementContainers.ScalarCellIntegral(asm, energy)
     grad_integral = FiniteElementContainers.gradient(integral)
+end
+
+@testset "Integrals" begin
+    test_scalar_integral()
 end

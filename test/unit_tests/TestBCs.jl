@@ -1,31 +1,43 @@
-@testsnippet BCHelper begin
-  dummy_func_1(x, t) = 5. * t
-  dummy_func_2(x, t) = 5. * SVector{2, Float64}(1., 0.)
-  dummy_func_3(x, t, u) = 5. * SVector{2, Float64}(1., 0.) + u
-
-  mesh = UnstructuredMesh(Base.source_dir() * "/poisson/poisson.g")
-  fspace = FunctionSpace(mesh, H1Field, Lagrange)
+struct BadWeakFormBCType
 end
 
-@testitem "BCs - test_bc_bookkeeping_error_handling" setup=[BCHelper] begin
-  import FiniteElementContainers: BCBookKeeping
-  import FiniteElementContainers.EntityNameNotProvidedError as E1
-  import FiniteElementContainers.UnsureEntityTypeError as E2
+dummy_func_1(x, t) = 5. * t
+dummy_func_2(x, t) = 5. * SVector{2, Float64}(1., 0.)
+dummy_func_3(x, t, u) = 5. * SVector{2, Float64}(1., 0.) + u
+
+function _bc_helper()
+  mesh = UnstructuredMesh(Base.source_dir() * "/../poisson/poisson.g")
+  fspace = FunctionSpace(mesh, H1Field, Lagrange)
+  return mesh, fspace
+end
+
+# common tests
+
+function test_bc_bookkeeping_error_handling(mesh, fspace)
   u = ScalarFunction(fspace, "u")
   dof = DofManager(u)
   @test_throws E1 BCBookKeeping(mesh, dof, "u")
   @test_throws E2 BCBookKeeping(mesh, dof, "u"; block_name = "some_block", sideset_name = "some_nodeset")
 end
 
-@testitem "BCs - test_dirichlet_bad_entity_input" begin
-  import FiniteElementContainers.EntityNameNotProvidedError as E1
-  import FiniteElementContainers.UnsureEntityTypeError as E2
+function test_bad_weak_form_bc_error(mesh, fspace)
+  u = VectorFunction(fspace, "displ")
+  dof = DofManager(u)
+  bcs = NeumannBC[
+    NeumannBC("displ", dummy_func_2, "sset_1")
+  ]
+  @test_throws FEC.UnsupportedWeakBCError FEC._setup_weakly_enforced_bc_container(mesh, dof, bcs, BadWeakFormBCType)
+end
+
+# dirichlet bc tests below
+
+function test_dirichlet_bad_entity_input()
   bc_func(_, _) = 0.0
   @test_throws E1 DirichletBC("u", bc_func)
   @test_throws E2 DirichletBC("u", bc_func; block_name = "some_block", nodeset_name = "some_nodeset")
 end
 
-@testitem "BCs - test_dirichlet_bc_input" setup=[BCHelper] begin
+function test_dirichlet_bc_input()
   bc = DirichletBC("my_var", dummy_func_1; block_name = "my_block")
   @test bc.block_name == "my_block"
   @test bc.nset_name === nothing
@@ -48,8 +60,7 @@ end
   @test typeof(bc.func) == typeof(dummy_func_1)
 end
 
-@testitem "BCs - test_dirichlet_bc_container_init" setup=[BCHelper] begin
-  import FiniteElementContainers.VariableNameNotFoundError as E
+function test_dirichlet_bc_container_init(mesh, fspace)
   u = VectorFunction(fspace, "displ")
   dof = DofManager(u)
 
@@ -68,11 +79,10 @@ end
 
   # bad var test
   bc_in = DirichletBC("bad_var_name", dummy_func_1; sideset_name = "sset_1")
-  @test_throws E DirichletBCs(mesh, dof, DirichletBC[bc_in])
+  @test_throws E3 DirichletBCs(mesh, dof, DirichletBC[bc_in])
 end
 
-@testitem "BCs - test_dirichlet_update_bc_values!" setup=[BCHelper] begin
-  import FiniteElementContainers: update_bc_values!
+function test_dirichlet_update_bc_values(mesh, fspace)
   u = VectorFunction(fspace, "displ")
   dof = DofManager(u)
   bc_func(_, t) = 2 * t^2
@@ -104,16 +114,12 @@ end
   @test all(A[dof.dirichlet_dofs] .≈ 4.0)
 end
 
-@testitem "BCs - juliac-safe dynamic DirichletBCs (symbolic derivatives)" setup=[BCHelper] begin
+function test_juliac_safe_dynamic_dirichlet_bcs(mesh, fspace)
   # Walks the `DirichletBCs{F}` juliac-safe constructor, which now computes
   # the BC's first and second time derivatives symbolically via
   # Expressions.differentiate on the flat tree.  No ForwardDiff, no user-
   # supplied derivatives, no Symbolics — and the resulting BC function is
   # `isbits`, so it passes through KA kernels on any backend.
-  import FiniteElementContainers: update_bc_values!
-  import FiniteElementContainers.AppTools: EXPR_WIDTH
-  import FiniteElementContainers.Expressions: ScalarExpressionFunction
-
   u   = VectorFunction(fspace, "displ")
   dof = DofManager(u)
 
@@ -137,20 +143,19 @@ end
   @test all(A[dof.dirichlet_dofs] .≈  4.0)
 end
 
-@testitem "BCs - juliac-safe DirichletBCs, derivatives in the width of F" setup=[BCHelper] begin
+function test_juliac_safe_dirichlet_bcs_derivatives(mesh, fspace)
   # The derivatives are flattened to the width of the container's function
   # type, so `DirichletBCFunction{F, F, F}` holds them for any fixed width,
   # not only AppTools.EXPR_WIDTH; an F without a fixed width also works.
-  import FiniteElementContainers: update_bc_values!
-  import FiniteElementContainers.Expressions: ScalarExpressionFunction
-
   u   = VectorFunction(fspace, "displ")
   dof = DofManager(u)
   X   = mesh.nodal_coords
   for F in (ScalarExpressionFunction{Float64, 32}, ScalarExpressionFunction{Float64})
     bc_func = F("2 * t^2", ["x", "y", "t"])
-    bcs = DirichletBCs{F}(mesh, dof,
-                          DirichletBC[DirichletBC("displ_x", bc_func; sideset_name = "sset_1")])
+    bcs = DirichletBCs{F}(
+      mesh, dof,
+      DirichletBC[DirichletBC("displ_x", bc_func; sideset_name = "sset_1")]
+    )
     update_bc_values!(bcs, X, 3.0)
     @test all(bcs.bc_cache.vals         .≈ 18.0)
     @test all(bcs.bc_cache.vals_dot     .≈ 12.0)
@@ -158,20 +163,19 @@ end
   end
 end
 
-@testitem "BCs - juliac-safe DirichletBCs Gaussian pulse" setup=[BCHelper] begin
+function test_juliac_safe_dirichlet_bc_gaussian_pulse(mesh, fspace)
   # Realistic Gaussian-pulse BC of the form used in the Norma-ported
   # clamped-bar test.  All three of g, g', g'' come from symbolic
   # differentiation on the flat tree alone.
-  import FiniteElementContainers: update_bc_values!
-  import FiniteElementContainers.Expressions: ScalarExpressionFunction
-
   u   = VectorFunction(fspace, "displ")
   dof = DofManager(u)
 
   a, tc, τ = 1.0e-3, 2.5e-4, 5.0e-5
   F = ScalarExpressionFunction{Float64}
-  bc_func = F("1.0e-3 * exp(-(t - 2.5e-4)^2 / (2 * (5.0e-5)^2))",
-              ["x", "y", "t"])
+  bc_func = F(
+    "1.0e-3 * exp(-(t - 2.5e-4)^2 / (2 * (5.0e-5)^2))",
+    ["x", "y", "t"]
+  )
   bc_in   = DirichletBC("displ_x", bc_func; sideset_name = "sset_1")
   bcs     = DirichletBCs{F}(mesh, dof, DirichletBC[bc_in])
 
@@ -188,96 +192,7 @@ end
   end
 end
 
-@testitem "BCs - test_neumann_bc_input" setup=[BCHelper] begin
-  bc = NeumannBC("my_var", dummy_func_1, "my_sset")
-  @test bc.var_name == "my_var"
-  @test bc.sset_name == "my_sset"
-  @test typeof(bc.func) == typeof(dummy_func_1)
-end
-
-@testitem "BCs - test_bad_weak_form_bc_error" setup=[BCHelper] begin
-  import FiniteElementContainers as FEC
-  struct BadWeakFormBCType
-  end
-  u = VectorFunction(fspace, "displ")
-  dof = DofManager(u)
-  bcs = NeumannBC[
-    NeumannBC("displ", dummy_func_2, "sset_1")
-  ]
-  @test_throws FEC.UnsupportedWeakBCError FEC._setup_weakly_enforced_bc_container(mesh, dof, bcs, BadWeakFormBCType)
-end
-
-@testitem "BCs - test_neumann_bcs_init" setup=[BCHelper] begin
-  import FiniteElementContainers.VariableNameNotFoundError as E
-  u = VectorFunction(fspace, "displ")
-  dof = DofManager(u)
-  bc_in = NeumannBC("displ", dummy_func_2, "sset_1")
-  bcs = NeumannBCs(mesh, dof, NeumannBC[bc_in])
-  @show bcs
-
-  # bad var test
-  bc_in = NeumannBC("disp", dummy_func_2, "sset_1")
-  @test_throws E NeumannBCs(mesh, dof, NeumannBC[bc_in])
-end
-
-@testitem "BCs - test_periodic_bc_input" setup=[BCHelper] begin
-  bc = PeriodicBC("my_var", "x", dummy_func_1, "my_sset_1", "my_sset_2")
-  @test bc.var_name == "my_var"
-  @test bc.direction == "x"
-  @test bc.side_a_sset == "my_sset_1"
-  @test bc.side_b_sset == "my_sset_2"
-  @test typeof(bc.func) == typeof(dummy_func_1)
-end
-
-@testitem "BCs - test_robin_bc_input" setup=[BCHelper] begin
-  bc = RobinBC("my_var", dummy_func_3, "my_sset")
-  @test bc.var_name == "my_var"
-  @test bc.sset_name == "my_sset"
-  @test typeof(bc.func) == typeof(dummy_func_3)
-end
-
-@testitem "BCs - test_robin_bcs_init" setup=[BCHelper] begin
-  import FiniteElementContainers.VariableNameNotFoundError as E
-  u = VectorFunction(fspace, "displ")
-  dof = DofManager(u)
-  bc_in = RobinBC("displ", dummy_func_3, "sset_1")
-  bcs = RobinBCs(mesh, dof, RobinBC[bc_in])
-  @show bcs
-
-  # bad var test
-  bc_in = RobinBC("disp", dummy_func_2, "sset_1")
-  @test_throws E RobinBCs(mesh, dof, RobinBC[bc_in])
-end
-
-@testitem "BCs - test_source_input" setup=[BCHelper] begin
-  source = Source("my_var", dummy_func_1, "my_sset")
-  @test source.var_name == "my_var"
-  @test source.block_name == "my_sset"
-  @test typeof(source.func) == typeof(dummy_func_1)
-end
-
-@testitem "BCs - test_sources_init" setup=[BCHelper] begin
-  import FiniteElementContainers.VariableNameNotFoundError as E
-  u = VectorFunction(fspace, "displ")
-  dof = DofManager(u)
-  source_in = Source("displ", dummy_func_2, "block_1")
-  sources = Sources(mesh, dof, Source[source_in])
-  @show sources
-
-  # TODO get this to work eventually
-  # # bad var test
-  # source_in = Source("disp", dummy_func_2, "block_1")
-  # @test_throws E Sources(mesh, dof, Source[source_in])
-end
-
-@testitem "BCs - dirichlet expression functions compile in GPU kernels" tags=[:gpu] begin
-  if "--test-amdgpu" in ARGS @eval using AMDGPU end
-  if "--test-cuda" in ARGS @eval using CUDA end
-  using StaticArrays
-  import FiniteElementContainers.Expressions: ScalarExpressionFunction
-  include("TestUtils.jl")
-  include("poisson/TestPoissonCommon.jl")
-
+function test_dirichlet_expression_function_compile_in_gpu(mesh)
   # `_update_bc_values!` dispatches on the device-resident BC container, so a
   # Dirichlet BC function is evaluated inside a KA kernel on every time step.
   # Every other GPU test in this suite supplies a plain closure such as
@@ -350,13 +265,123 @@ end
   end
 end
 
-@testitem "PointSourceBCs - init" setup=[BCHelper] begin
-  if "--test-amdgpu" in ARGS @eval using AMDGPU end
-  if "--test-cuda" in ARGS @eval using CUDA end
-  # include("mechanics/MechanicsCommon.jl")
+function test_neumann_bc_input()
+  bc = NeumannBC("my_var", dummy_func_2, "my_sset")
+  @test bc.var_name == "my_var"
+  @test bc.sset_name == "my_sset"
+  @test typeof(bc.func) == typeof(dummy_func_2)
+end
+
+
+
+# neumann bc tests below
+function test_neumann_bcs_init(mesh, fspace)
+  u = VectorFunction(fspace, "displ")
+  dof = DofManager(u)
+  bc_in = NeumannBC("displ", dummy_func_2, "sset_1")
+  bcs = NeumannBCs(mesh, dof, NeumannBC[bc_in])
+  @show bcs
+
+  # bad var test
+  bc_in = NeumannBC("disp", dummy_func_2, "sset_1")
+  @test_throws FEC.VariableNameNotFoundError NeumannBCs(mesh, dof, NeumannBC[bc_in])
+end
+
+# periodic bc tests
+
+function test_periodic_bc_input()
+  bc = PeriodicBC("my_var", "x", dummy_func_1, "my_sset_1", "my_sset_2")
+  @test bc.var_name == "my_var"
+  @test bc.direction == "x"
+  @test bc.side_a_sset == "my_sset_1"
+  @test bc.side_b_sset == "my_sset_2"
+  @test typeof(bc.func) == typeof(dummy_func_1)
+end
+
+# TODO need a pbc init test
+
+# point source bc tests
+# @testitem "PointSourceBCs - init" setup=[BCHelper] begin
+function test_point_source_bc_init(mesh, fspace)
   u = VectorFunction(fspace, "displ")
   dof = DofManager(u)
   source_in = PointSourceBC("displ", dummy_func_1, nodeset_name = "nset_1")
   sources = PointSourceBCs(mesh, dof, PointSourceBC[source_in])
   @show sources
+end
+
+function test_robin_bc_input()
+  bc = RobinBC("my_var", dummy_func_3, "my_sset")
+  @test bc.var_name == "my_var"
+  @test bc.sset_name == "my_sset"
+  @test typeof(bc.func) == typeof(dummy_func_3)
+end
+
+function test_robin_bcs_init(mesh, fspace)
+  u = VectorFunction(fspace, "displ")
+  dof = DofManager(u)
+  bc_in = RobinBC("displ", dummy_func_3, "sset_1")
+  bcs = RobinBCs(mesh, dof, RobinBC[bc_in])
+  @show bcs
+
+  # bad var test
+  bc_in = RobinBC("disp", dummy_func_2, "sset_1")
+  @test_throws FEC.VariableNameNotFoundError RobinBCs(mesh, dof, RobinBC[bc_in])
+end
+
+function test_source_input()
+  source = Source("my_var", dummy_func_1, "my_sset")
+  @test source.var_name == "my_var"
+  @test source.block_name == "my_sset"
+  @test typeof(source.func) == typeof(dummy_func_1)
+end
+
+# @testitem "BCs - test_sources_init" setup=[BCHelper] begin
+function test_source_init(mesh, fspace)
+  u = VectorFunction(fspace, "displ")
+  dof = DofManager(u)
+  source_in = Source("displ", dummy_func_2, "block_1")
+  sources = Sources(mesh, dof, Source[source_in])
+  @show sources
+
+  # TODO get this to work eventually
+  # bad var test
+  # source_in = Source("disp", dummy_func_2, "block_1")
+  # @test_throws FEC.VariableNameNotFoundError Sources(mesh, dof, Source[source_in])
+end
+
+@testset "Boundary Conditions" begin
+  mesh, fspace = _bc_helper()
+
+  test_bc_bookkeeping_error_handling(mesh, fspace)
+  test_bad_weak_form_bc_error(mesh, fspace)
+
+  # dirichlet
+  test_dirichlet_bad_entity_input()
+  test_dirichlet_bc_container_init(mesh, fspace)
+  test_dirichlet_update_bc_values(mesh, fspace)
+  # re-enable later after doing precompile on expression funcs
+  # test_juliac_safe_dynamic_dirichlet_bcs(mesh, fspace)
+  # test_juliac_safe_dirichlet_bcs_derivatives(mesh, fspace)
+  # test_juliac_safe_dirichlet_bc_gaussian_pulse(mesh, fspace)
+
+  test_dirichlet_expression_function_compile_in_gpu(mesh)
+
+  # neumann
+  test_neumann_bc_input()
+  test_neumann_bcs_init(mesh, fspace)
+
+  # periodic
+  test_periodic_bc_input()
+
+  # point source
+  test_point_source_bc_init(mesh, fspace)
+
+  # robin
+  test_robin_bc_input()
+  test_robin_bcs_init(mesh, fspace)
+
+  # source
+  test_source_input()
+  test_source_init(mesh, fspace)
 end

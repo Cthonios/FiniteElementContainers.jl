@@ -1,12 +1,13 @@
-@testitem "Meshes - test_gmsh_mesh" tags=[:gmsh] begin
-  using Gmsh
+# @testitem "Meshes - test_gmsh_mesh" tags=[:gmsh] begin
+#   using Gmsh
+function test_gmsh_mesh()
   geo_file_tri3 = Base.source_dir() * "/gmsh/square_meshed_with_tris.geo"
   msh_file_tri3 = Base.source_dir() * "/gmsh/square_meshed_with_tris.msh"
   mesh = UnstructuredMesh(geo_file_tri3)
   mesh = UnstructuredMesh(msh_file_tri3)
 end
 
-@testitem "Meshes - test_structured_mesh" begin
+function test_structured_mesh()
   # testing bad input
   @test_throws ArgumentError StructuredMesh("bad element", (0., 0.), (1., 1.), (3, 3))
   @test_throws BoundsError StructuredMesh("tri3", (0., 0.), (0., 1.), (3, 3))
@@ -75,41 +76,38 @@ end
   @show mesh
 end
 
-@testitem "Meshes - test_write_mesh" begin
+function test_write_mesh()
   # show below is to cover Base.show in tests
-  @show mesh = StructuredMesh("hex", (0., 0., 0.), (1., 1., 1.), (3, 3, 3))
-  FiniteElementContainers.write_to_file(mesh, "shex.exo")
-  rm("shex.exo", force = true)
+  mktempdir() do dir
+    @show mesh = StructuredMesh("hex", (0., 0., 0.), (1., 1., 1.), (3, 3, 3))
+    FiniteElementContainers.write_to_file(mesh, joinpath(dir, "shex.exo"))
 
-  mesh = StructuredMesh("quad", (0., 0.), (1., 1.), (3, 3))
-  FiniteElementContainers.write_to_file(mesh, "squad.exo")
-  rm("squad.exo", force = true)
+    mesh = StructuredMesh("quad", (0., 0.), (1., 1.), (3, 3))
+    FiniteElementContainers.write_to_file(mesh, joinpath(dir, "squad.exo"))
 
-  mesh = StructuredMesh("tri", (0., 0.), (1., 1.), (3, 3))
-  FiniteElementContainers.write_to_file(mesh, "stri.exo")
-  rm("stri.exo", force = true)
+    mesh = StructuredMesh("tri", (0., 0.), (1., 1.), (3, 3))
+    FiniteElementContainers.write_to_file(mesh, joinpath(dir, "stri.exo"))
 
-  # TODO eventually put an exodiff test below
-  dir = Base.source_dir()
-  mesh = UnstructuredMesh("$dir/poisson/poisson.g")
-  FiniteElementContainers.write_to_file(mesh, "umesh.exo")
-  rm("umesh.exo")
+    # TODO eventually put an exodiff test below
+    dir1 = Base.source_dir()
+    mesh = UnstructuredMesh("$dir1/../poisson/poisson.g")
+    FiniteElementContainers.write_to_file(mesh, joinpath(dir, "umesh.exo"))
+  end
 end
 
-@testitem "Meshes - test_bad_mesh_file_type" begin
+function test_bad_mesh_file_type()
   file_name = "some_file.badext"
   @test_throws ErrorException UnstructuredMesh(file_name)
 end
 
-@testitem "Meshes - topology" begin
-  import FiniteElementContainers as FEC
+function test_mesh_topology()
   file_name = "poisson/poisson.g"
   mesh = UnstructuredMesh(file_name)
   topology = FEC.MeshTopology(mesh)
+  # TODO need actual tests beyond just constructing this.
 end
 
-@testitem "Meshes - coloring" begin
-  import FiniteElementContainers as FEC
+function test_mesh_coloring()
   file_name = "poisson/poisson.g"
   mesh = UnstructuredMesh(file_name)
   coloring = FEC.MeshColoring(mesh)
@@ -117,4 +115,15 @@ end
 
   coloring = FEC.MeshColoring(mesh; share_across_blocks = false)
   @test FEC.validate_coloring(mesh, coloring)
+end
+
+@testset "Meshes" begin
+  if "--test-gmsh" in ARGS
+    test_gmsh_mesh()
+  end
+  test_structured_mesh()
+  test_write_mesh()
+  test_bad_mesh_file_type()
+  test_mesh_topology()
+  test_mesh_coloring()
 end

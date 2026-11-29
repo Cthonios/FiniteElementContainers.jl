@@ -1,11 +1,28 @@
-@testitem "Assemblers - test_sparse_matrix_gpu_trace" tags=[:gpu] begin
-  using Adapt
-  if "--test-amdgpu" in ARGS @eval using AMDGPU end
-  if "--test-cuda" in ARGS @eval using CUDA end
-  using LinearAlgebra
-  using SparseArrays
-  using SparseMatricesCSR
-  include("TestUtils.jl")
+function _assembler_helper_mechanics()
+  mesh_file = "./poisson/multi_block_mesh_quad4_tri3.g"
+  mesh = UnstructuredMesh(mesh_file)
+  V = FunctionSpace(mesh, H1Field, Lagrange)
+  physics = Mechanics(PlaneStrain())
+  props = create_properties(physics)
+  u = VectorFunction(V, "displ")
+  fixed(_, _) = 0.
+  times = TimeStepper(0., 1., 1)
+  return fixed, mesh, physics, props, times, u
+end
+
+function _assembler_helper_poisson()
+  mesh_file = "./poisson/multi_block_mesh_quad4_tri3.g"
+  mesh = UnstructuredMesh(mesh_file)
+  V = FunctionSpace(mesh, H1Field, Lagrange) 
+  f(X, _) = 2. * π^2 * sin(π * X[1]) * sin(π * X[2])
+  bc_func(_, _) = 0.
+  physics = Poisson(f)
+  props = zeros(0)
+  u = ScalarFunction(V, "u")
+  return bc_func, f, mesh, physics, props, u
+end
+
+function test_sparse_matrix_gpu_trace()
   A = SparseMatrixCSC(rand(10, 10))
   trA_check = tr(A)
 
@@ -38,48 +55,7 @@
   end
 end
 
-@testsnippet AssemblerHelperPoisson begin
-  if "--test-amdgpu" in ARGS @eval using AMDGPU end
-  if "--test-cuda" in ARGS @eval using CUDA end
-  using LinearAlgebra
-  using StaticArrays
-  include("poisson/TestPoissonCommon.jl")
-  mesh_file = "./poisson/multi_block_mesh_quad4_tri3.g"
-  mesh = UnstructuredMesh(mesh_file)
-  V = FunctionSpace(mesh, H1Field, Lagrange) 
-  f(X, _) = 2. * π^2 * sin(π * X[1]) * sin(π * X[2])
-  bc_func(_, _) = 0.
-  physics = Poisson(f)
-  props = zeros(0)
-  u = ScalarFunction(V, "u")
-  dbcs = DirichletBC[
-    DirichletBC("u", bc_func; sideset_name = "boundary")
-  ]
-end
-
-@testsnippet AssemblerHelperMechanics begin
-  if "--test-amdgpu" in ARGS @eval using AMDGPU end
-  if "--test-cuda" in ARGS @eval using CUDA end
-  using StaticArrays
-  using Tensors
-  include("mechanics/TestMechanicsCommon.jl")
-  mesh_file = "./poisson/multi_block_mesh_quad4_tri3.g"
-  mesh = UnstructuredMesh(mesh_file)
-  V = FunctionSpace(mesh, H1Field, Lagrange)
-  physics = Mechanics(PlaneStrain())
-  props = create_properties(physics)
-  u = VectorFunction(V, "displ")
-  fixed(_, _) = 0.
-  dbcs = DirichletBC[
-    DirichletBC("displ_x", fixed; sideset_name = "boundary")
-    DirichletBC("displ_y", fixed; sideset_name = "boundary")
-  ]
-  times = TimeStepper(0., 1., 1)
-end
-
-@testitem "Assembler - assembler_consistency_poisson" setup=[AssemblerHelperPoisson] begin
-  include("TestUtils.jl")
-  backends = _get_backends()
+function test_assembler_consistency_poisson(bc_func, mesh, physics, props, u)
   dbcs = DirichletBC[
     DirichletBC("u", bc_func; sideset_name = "boundary")
   ]
@@ -181,10 +157,11 @@ end
   end
 end
 
-@testitem "Assembler - assembler_consistency_mechanics" setup=[AssemblerHelperMechanics] begin
-  # using KernelAbstractions
-  include("TestUtils.jl")
-  backends = _get_backends()
+function test_assembler_consistency_mechanics(bc_func, mesh, physics, props, times, u)
+  dbcs = DirichletBC[
+    DirichletBC("displ_x", bc_func; sideset_name = "boundary")
+    DirichletBC("displ_y", bc_func; sideset_name = "boundary")
+  ]
   for dev in backends
     for sp_type in [:csc, :csr]
       for use_condensed in [false, true]
@@ -278,9 +255,10 @@ end
   end
 end
 
-@testitem "Assemblers - test_matrix_free_action_poisson" setup=[AssemblerHelperPoisson] begin
-  include("TestUtils.jl")
-  backends = _get_backends()
+function test_matrix_free_action_poisson(bc_func, mesh, physics, props, u)
+  dbcs = DirichletBC[
+    DirichletBC("u", bc_func; sideset_name = "boundary")
+  ]
   for dev in backends
     asm = SparseMatrixAssembler(u)
     p = create_parameters(mesh, asm, physics, props; dirichlet_bcs=dbcs)
@@ -312,11 +290,12 @@ end
   end
 end
 
-# function test_matrix_free_action_mechanics(dev)
-@testitem "Assemblers - test_matrix_free_action_mechanics" setup=[AssemblerHelperMechanics] begin
+function test_matrix_free_action_mechanics(bc_func, mesh, physics, props, times, u)
   # Mechanics: vector problem, tests stiffness_action
-  include("TestUtils.jl")
-  backends = _get_backends()
+  dbcs = DirichletBC[
+    DirichletBC("displ_x", bc_func; sideset_name = "boundary")
+    DirichletBC("displ_y", bc_func; sideset_name = "boundary")
+  ]
   for dev in backends
     asm = SparseMatrixAssembler(u)
     p = create_parameters(mesh, asm, physics, props; dirichlet_bcs = dbcs, times = times)
@@ -340,15 +319,16 @@ end
   end
 end
 
-@testitem "Assemblers - test_as_matrix_free" setup=[AssemblerHelperMechanics] begin
+function test_as_matrix_free_mechanics(bc_func, mesh, physics, props, times, u)
   # as_matrix_free(asm) is the transfer-time companion of matrix_free=true:
   # a copy of a full assembler with the sparse pattern and matrix value
   # buffers replaced by empty placeholders, so that solvers running only
   # matrix-free operations on a device don't ship the dominant (and there
   # unused) part of the assembler's memory to it.
-  include("TestUtils.jl")
-  using LinearAlgebra: diag
-  backends = _get_backends()
+  dbcs = DirichletBC[
+    DirichletBC("displ_x", bc_func; sideset_name = "boundary")
+    DirichletBC("displ_y", bc_func; sideset_name = "boundary")
+  ]
 
   # Assembled gold reference on the full CPU assembler.
   asm_full = SparseMatrixAssembler(u)
@@ -400,7 +380,7 @@ end
   end
 end
 
-@testitem "Assemblers - test_matrix_free_action_full_mechanics" setup=[AssemblerHelperMechanics] begin
+function test_matrix_free_action_full_mechanics(bc_func, mesh, physics, props, times, u)
   # The contract on assemble_matrix_free_action_full!:
   #   (a) Equivalence to the assembled gold reference: on free rows the
   #       result equals (K_full · v_full)[free] for any v_full, including
@@ -420,8 +400,10 @@ end
   # scatter into the sparse matrix, giving the true K_full whose matvec
   # against v_full carries the cross-term we want to validate.  This is
   # the same trick used by test_lumped_mass_mechanics.
-  include("TestUtils.jl")
-  backends = _get_backends()
+  dbcs = DirichletBC[
+    DirichletBC("displ_x", bc_func; sideset_name = "boundary")
+    DirichletBC("displ_y", bc_func; sideset_name = "boundary")
+  ]
   for dev in backends
     # Reference assembler: no BCs → all DOFs are unknowns → full K
     asm_ref = SparseMatrixAssembler(u)
@@ -491,7 +473,7 @@ end
   end
 end
 
-@testitem "Assemblers - test_lumped_mass_mechanics" setup=[AssemblerHelperMechanics] begin
+function test_lumped_mass_mechanics(bc_func, mesh, physics, props, times, u)
   # The contract on assemble_lumped_mass!:
   #   (a) On a fully-free DOF space, it equals the row sums of the
   #       full consistent mass matrix (partition of unity).
@@ -502,8 +484,10 @@ end
   #       free DOFs adjacent to constrained ones, because the latter
   #       drops contributions from the columns corresponding to
   #       constrained DOFs (this is the bug being fixed).
-  include("TestUtils.jl")
-  backends = _get_backends()
+  dbcs = DirichletBC[
+    DirichletBC("displ_x", bc_func; sideset_name = "boundary")
+    DirichletBC("displ_y", bc_func; sideset_name = "boundary")
+  ]
   for dev in backends
     # ---- (a) Partition-of-unity on a fully-free DOF space ----
     asm_full = SparseMatrixAssembler(
@@ -582,7 +566,10 @@ end
   end
 end
 
-@testitem "Assemblers - test_enzyme_safe_consistency" setup=[AssemblerHelperPoisson] begin
+function test_enzyme_safe_consistency(bc_func, f, mesh, physics, props, u)
+  dbcs = DirichletBC[
+    DirichletBC("u", bc_func; sideset_name = "boundary")
+  ]
   asm = SparseMatrixAssembler(u; use_inplace_methods = true)
   p = create_parameters(mesh, asm, physics, props; dirichlet_bcs = dbcs)
   FiniteElementContainers.initialize!(p)
@@ -597,4 +584,22 @@ end
   FiniteElementContainers.assemble_vector_enzyme_safe!(R2, asm.matrix_pattern, asm.dof, residual!, Uu, p)
   @test all(s1 .≈ s2)
   @test all(R1 .≈ R2)
+end
+
+@testset "Assemblers" begin
+  # custom math kernel tests
+  test_sparse_matrix_gpu_trace()
+
+  # mechanics tests
+  bc_func, mesh, physics, props, times, u = _assembler_helper_mechanics()
+  test_assembler_consistency_mechanics(bc_func, mesh, physics, props, times, u)
+  test_matrix_free_action_mechanics(bc_func, mesh, physics, props, times, u)
+  test_as_matrix_free_mechanics(bc_func, mesh, physics, props, times, u)
+  test_matrix_free_action_full_mechanics(bc_func, mesh, physics, props, times, u)
+  test_lumped_mass_mechanics(bc_func, mesh, physics, props, times, u)
+
+  # poisson tests
+  bc_func, f, mesh, physics, props, u = _assembler_helper_poisson()
+  test_assembler_consistency_poisson(bc_func, mesh, physics, props, u)
+  test_matrix_free_action_poisson(bc_func, mesh, physics, props, u)
 end

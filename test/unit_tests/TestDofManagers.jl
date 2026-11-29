@@ -1,9 +1,11 @@
-@testsnippet DofHelper begin
+function _dof_manager_helper()
   mesh = UnstructuredMesh("./poisson/poisson.g")
   fspace = FunctionSpace(mesh, H1Field, Lagrange)
+  return fspace
 end
 
-@testitem "DofManager - test_dof_constructors" setup=[DofHelper] begin
+# @testitem "DofManager - test_dof_constructors" setup=[DofHelper] begin
+function test_dof_constructors(fspace)
   # TODO this could be made more complicated
   u = ScalarFunction(fspace, "u")
   # v = ScalarFunction(fspace, :v)
@@ -14,7 +16,7 @@ end
   @show dof
 end
 
-@testitem "DofManager - test_dof_methods" setup=[DofHelper] begin
+function test_dof_methods(fspace)
   u = VectorFunction(fspace, "u")
   dof1 = DofManager(u)
   # @test eltype(dof1) == Int64
@@ -65,3 +67,9 @@ end
 #   @test FiniteElementContainers.num_unknowns(dof) == 15
 #   @test FiniteElementContainers.num_bcs(dof) == 5
 # end
+
+@testset "DofManager" begin
+  fspace = _dof_manager_helper()
+  test_dof_constructors(fspace)
+  test_dof_methods(fspace)
+end
