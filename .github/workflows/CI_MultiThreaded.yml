@@ -1,4 +1,4 @@
-name: CI
+name: CI_MultiThreaded
 on:
   push:
     branches:
