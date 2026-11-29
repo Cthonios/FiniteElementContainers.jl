@@ -73,7 +73,7 @@ include("mechanics/TestMechanicsCommon.jl")
 include("poisson/TestPoissonCommon.jl")
 
 # common tests
-# include("unit_tests/TestAssemblers.jl")
+include("unit_tests/TestAssemblers.jl")
 include("unit_tests/TestBCs.jl")
 include("unit_tests/TestBlockOrdering.jl")
 include("unit_tests/TestDofManagers.jl")
