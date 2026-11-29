@@ -1,4 +1,6 @@
 include("laplace_dirichlet/TestLaplaceDirichlet.jl")
+include("laplace_mixed_dirichlet_and_neumann/TestLaplaceMixedDirichletAndNeumann.jl")
+include("laplace_neumann/TestLaplaceNeumann.jl")
 
 include("mechanics/TestMechanics.jl")
 

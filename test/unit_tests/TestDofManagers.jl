@@ -1,5 +1,5 @@
 function _dof_manager_helper()
-  mesh = UnstructuredMesh("./poisson/poisson.g")
+  mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
   fspace = FunctionSpace(mesh, H1Field, Lagrange)
   return fspace
 end

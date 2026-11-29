@@ -2,7 +2,7 @@ struct SomethingNotSupported <: ReferenceFiniteElements.AbstractPolynomialType
 end
 
 function _function_space_helper()
-  return UnstructuredMesh("mechanics/mechanics.g")
+  return UnstructuredMesh("mesh/mechanics_coarse.g")
 end
 
 # TODO re-enable some of this dead ones

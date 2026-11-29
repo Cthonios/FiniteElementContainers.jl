@@ -61,7 +61,7 @@ function test_poisson_periodic(gold_file, output_file, mesh, physics, props, u)
 end
 
 @testset "Regression test - poisson periodic" begin
-    gold_file, mesh, physics, props, u = _poisson_periodic_helper("poisson/poisson.g")
+    gold_file, mesh, physics, props, u = _poisson_periodic_helper("mesh/square_quad_mesh.g")
     mktempdir() do dir
         output_file = joinpath(dir, "poisson.e")
         test_poisson_periodic(gold_file, output_file, mesh, physics, props, u)

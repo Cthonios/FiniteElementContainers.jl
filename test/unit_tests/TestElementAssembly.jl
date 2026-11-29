@@ -48,7 +48,7 @@ end
 function _element_assembly_helper()
   f(X, _) = 2. * π^2 * sin(π * X[1]) * sin(π * X[2])
   bc_func(_, _) = 0.
-  mesh = UnstructuredMesh(Base.source_dir() * "/../poisson/poisson.g")
+  mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
   V = FunctionSpace(mesh, H1Field, Lagrange)
   u = ScalarFunction(V, "u")
   dbcs = DirichletBC[

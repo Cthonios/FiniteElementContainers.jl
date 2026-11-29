@@ -6,7 +6,7 @@ dummy_func_2(x, t) = 5. * SVector{2, Float64}(1., 0.)
 dummy_func_3(x, t, u) = 5. * SVector{2, Float64}(1., 0.) + u
 
 function _bc_helper()
-  mesh = UnstructuredMesh(Base.source_dir() * "/../poisson/poisson.g")
+  mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
   fspace = FunctionSpace(mesh, H1Field, Lagrange)
   return mesh, fspace
 end

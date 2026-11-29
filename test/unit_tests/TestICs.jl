@@ -2,7 +2,7 @@ dummy_ic_func_1(x) = 3.
 
 # @testsnippet ICHelper begin
 function _ic_helper()
-    mesh = UnstructuredMesh("poisson/poisson.g")
+    mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
     fspace = FunctionSpace(mesh, H1Field, Lagrange)
     u = VectorFunction(fspace, "displ")
     dof = DofManager(u)

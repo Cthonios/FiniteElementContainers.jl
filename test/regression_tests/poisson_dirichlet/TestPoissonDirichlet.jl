@@ -1,7 +1,5 @@
 function _poisson_dirichlet_helper(mesh_file)
-    # gold_file = "poisson/poisson.gold"
     gold_file = Base.source_dir() * "/poisson.gold"
-    # mesh_file = "poisson/poisson.g"
     f(X, _) = 2. * π^2 * sin(π * X[1]) * sin(π * X[2])
     mesh = UnstructuredMesh(mesh_file)
     V = FunctionSpace(mesh, H1Field, Lagrange) 
@@ -13,8 +11,6 @@ end
 
 function _poisson_dirichlet_helper_structured_mesh(elem_type)
     gold_file = Base.source_dir() * "/poisson.gold"
-    # gold_file = "poisson/poisson.gold"
-    # mesh_file = "poisson/poisson.g"
     f(X, _) = 2. * π^2 * sin(π * X[1]) * sin(π * X[2])
     mesh = StructuredMesh(elem_type, (0., 0.), (1., 1.), (11, 11))
     V = FunctionSpace(mesh, H1Field, Lagrange) 
@@ -236,7 +232,7 @@ function test_poisson_dirichlet_with_structured_mesh(gold_file, output_file, mes
 end
 
 @testset "Regression test - poisson dirichlet" begin
-    gold_file, mesh, physics, props, u = _poisson_dirichlet_helper("poisson/poisson.g")
+    gold_file, mesh, physics, props, u = _poisson_dirichlet_helper("mesh/square_quad_mesh.g")
     mktempdir() do dir
         output_file = joinpath(dir, "poisson.e")
         test_poisson_dirichlet_with_nodesets(gold_file, output_file, mesh, physics, props, u)

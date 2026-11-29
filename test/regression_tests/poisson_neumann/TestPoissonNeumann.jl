@@ -74,7 +74,7 @@ function test_poisson_neumann(gold_file, output_file, mesh, physics, props, u)
 end
 
 @testset "Regression test - poisson neumann" begin
-    gold_file, mesh, physics, props, u = _poisson_neumann_helper("poisson/poisson.g")
+    gold_file, mesh, physics, props, u = _poisson_neumann_helper("mesh/square_quad_mesh.g")
     mktempdir() do dir
         output_file = joinpath(dir, "poisson.e")
         test_poisson_neumann(gold_file, output_file, mesh, physics, props, u)

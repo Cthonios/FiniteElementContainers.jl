@@ -1,5 +1,5 @@
 function test_functions()
-  mesh = UnstructuredMesh("poisson/poisson.g")
+  mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
   fspace = FunctionSpace(mesh, H1Field, Lagrange)
 
   u = ScalarFunction(fspace, "u")

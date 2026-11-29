@@ -90,7 +90,7 @@ function test_write_mesh()
 
     # TODO eventually put an exodiff test below
     dir1 = Base.source_dir()
-    mesh = UnstructuredMesh("$dir1/../poisson/poisson.g")
+    mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
     FiniteElementContainers.write_to_file(mesh, joinpath(dir, "umesh.exo"))
   end
 end
@@ -101,14 +101,14 @@ function test_bad_mesh_file_type()
 end
 
 function test_mesh_topology()
-  file_name = "poisson/poisson.g"
+  file_name = "mesh/square_quad_mesh.g"
   mesh = UnstructuredMesh(file_name)
   topology = FEC.MeshTopology(mesh)
   # TODO need actual tests beyond just constructing this.
 end
 
 function test_mesh_coloring()
-  file_name = "poisson/poisson.g"
+  file_name = "mesh/square_quad_mesh.g"
   mesh = UnstructuredMesh(file_name)
   coloring = FEC.MeshColoring(mesh)
   @test FEC.validate_coloring(mesh, coloring)

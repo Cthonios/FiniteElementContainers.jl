@@ -1,7 +1,7 @@
 # @testitem "Integrals - test_scalar_integral" begin
 #     include("poisson/TestPoissonCommon.jl")
 function test_scalar_integral()
-    mesh_file = "./poisson/poisson.g"
+    mesh_file = "mesh/square_quad_mesh.g"
     mesh = UnstructuredMesh(mesh_file)
     V = FunctionSpace(mesh, H1Field, Lagrange)
     u = ScalarFunction(V, "u")

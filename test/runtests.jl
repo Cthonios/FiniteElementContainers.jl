@@ -22,26 +22,33 @@ using StaticArrays
 using Tensors
 using Test
 
+# unit tests on by default
+push!(ARGS, "--unit-tests")
+
 # different convenience flags for testing all
 # extensions with different backends
 if "--test-amdgpu-all" in ARGS
+    push!(ARGS, "--regression-tests")
     push!(ARGS, "--test-amdgpu")
     push!(ARGS, "--test-apps")
-    push!(ARGS, "--test-gmsh")
     push!(ARGS, "--test-mpi")
 end
 
 if "--test-cpu-all" in ARGS
+    push!(ARGS, "--regression-tests")
     push!(ARGS, "--test-apps")
-    push!(ARGS, "--test-gmsh")
     push!(ARGS, "--test-mpi")
 end
 
 if "--test-cuda-all" in ARGS
+    push!(ARGS, "--regression-tests")
     push!(ARGS, "--test-apps")
     push!(ARGS, "--test-cuda")
-    push!(ARGS, "--test-gmsh")
     push!(ARGS, "--test-mpi")
+end
+
+if "--ignore-unit-tests" in ARGS
+    filter!(x -> x != "--unit-tests", ARGS)
 end
 
 # necessary using statements for different
@@ -49,13 +56,16 @@ end
 if "--test-amdgpu" in ARGS
     @eval using AMDGPU
 end
+
 if "--test-apps" in ARGS
     @eval import FiniteElementContainers.AppTools as AT
     @eval using JuliaC 
 end
+
 if "--test-cuda" in ARGS
     @eval using CUDA
 end
+
 if "--test-mpi" in ARGS @eval using PartitionedArrays end
 
 include("TestUtils.jl")
@@ -63,16 +73,20 @@ include("TestUtils.jl")
 backends = _get_backends()
 
 # common physics
+include("physics/Laplace.jl")
 include("physics/Mechanics.jl")
-include("physics//Poisson.jl")
+include("physics/Poisson.jl")
 
 # common tests
 if "--regression-tests" in ARGS
     @eval include("regression_tests/TestRegressionTests.jl")
-else
+end
+
+if "--unit-tests" in ARGS
     @eval include("unit_tests/TestUnitTests.jl")
 end
 
+# extensions
 if "--test-apps" in ARGS
     @eval include("unit_tests/TestAppTools.jl")
 end
