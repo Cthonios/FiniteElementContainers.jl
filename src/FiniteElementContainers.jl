@@ -182,6 +182,7 @@ export MappedH1OrL2SurfaceInterpolants
 
 # dependencies
 import KernelAbstractions as KA
+import PrecompileTools: @compile_workload, @setup_workload
 using Atomix
 using BlockArrays
 using DocStringExtensions
@@ -294,5 +295,27 @@ include("Utils.jl")
 include("parser/InputFileParser.jl")
 
 include("AppTools.jl")
+
+@setup_workload begin
+    @compile_workload begin
+        # setup in order of normal operations
+
+        # different physics
+        mesh = UnstructuredMesh("test/mesh/multi_block_mesh_quad4_tri3.g")
+
+        # different function spaces
+        V = FunctionSpace(mesh, H1Field, Lagrange)
+        u1 = ScalarFunction(V, "u")
+        u2 = VectorFunction(V, "u")
+
+        # dof manager
+        dof = DofManager(u1)
+        dof = DofManager(u2)
+
+        # assemblers
+        asm = SparseMatrixAssembler(u1)
+        asm = SparseMatrixAssembler(u2)
+    end
+end
 
 end # module

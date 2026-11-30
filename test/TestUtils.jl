@@ -1,5 +1,4 @@
 import KernelAbstractions as KA
-using TestItems
 
 function _check_functional_backend(name)
     if isdefined(Main, name)
@@ -25,7 +24,7 @@ function _get_backends()
     if "--ignore-cpu" in ARGS
         backends = Function[]
     else 
-        backends = Function[cpu]
+        backends = Function[FiniteElementContainers.cpu]
     end
     if _check_functional_backend(:AMDGPU)
         push!(backends, rocm)
@@ -34,8 +33,4 @@ function _get_backends()
         push!(backends, cuda)
     end
     return backends
-end
-
-@testsnippet TestHelpers begin
-    backends = _get_backends()
 end

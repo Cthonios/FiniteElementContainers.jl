@@ -19,11 +19,11 @@ end
 # other block ordered containers
 
 # needs to run off of mesh connectivity, not FunctionSpace connectivity
-"""
-Turn a per-element color vector into the CSR layout (counting sort, stable so
-elements stay in increasing id order within a color, which helps memory
-locality).
-"""
+# """
+# Turn a per-element color vector into the CSR layout (counting sort, stable so
+# elements stay in increasing id order within a color, which helps memory
+# locality).
+# """
 function _build_block_coloring(colors::Vector{IT}, ncolors::Int) where IT
   counts = zeros(IT, ncolors)
   for c in colors
