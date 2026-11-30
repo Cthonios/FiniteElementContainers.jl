@@ -33,7 +33,7 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
       - uses: julia-actions/julia-buildpkg@v1
-      - name: test-rocm
+      - name: test-regression-tests
         run: |
           julia --project=./test -e 'import Pkg; Pkg.add("AMDGPU")'
           julia --project=@. -e 'import Pkg; Pkg.test("FiniteElementContainers"; coverage=true, julia_args=["--check-bounds=yes", "--compiled-modules=yes", "--depwarn=yes"], force_latest_compatible_version=false, allow_reresolve=true, test_args=["--ignore-unit-tests", "--regression-tests"])'
