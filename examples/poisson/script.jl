@@ -5,7 +5,7 @@ using LinearAlgebra
 using SparseArrays
 
 p_order = 2
-mesh_file = dirname(dirname(Base.source_dir())) * "/test/poisson/poisson.g"
+mesh_file = dirname(dirname(Base.source_dir())) * "/test/mesh/square_quad_mesh.g"
 # mesh_file = dirname(dirname(Base.source_dir())) * "/test/poisson/multi_block_mesh_quad4_tri3.g"
 # mesh_file = dirname(dirname(Base.source_dir())) * "/test/gmsh/square_meshed_with_tris.geo"
 # output_file = "output-poisson-neumann-$(p_order).e"
@@ -17,7 +17,7 @@ bc_func(_, _) = 0.
 f(X, _) = 2. * π^2 * sin(2π * X[1]) * sin(2π * X[2])
 
 
-include("../../test/poisson/TestPoissonCommon.jl")
+include("../../test/physics/Poisson.jl")
 
 # mesh = UnstructuredMesh(mesh_file; p_order = p_order)
 mesh = UnstructuredMesh(mesh_file)
@@ -76,3 +76,5 @@ write_times(pp, 1, 0.0)
 write_field(pp, 1, ("u",), U)
 close(pp)
 
+Uu = create_unknowns(asm)
+assemble_vector!(asm, residual!, Uu, p)

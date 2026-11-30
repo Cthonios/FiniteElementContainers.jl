@@ -1,3 +1,37 @@
+# mainly useful for ReactantExt
+# so we can specialize tracer stuff
+struct HostVector{I, V <: AbstractVector{I}} <: AbstractVector{I}
+    data::V
+
+    function HostVector(data)
+        new{eltype(data), typeof(data)}(data)
+    end
+
+    function HostVector{I, V}(data::V) where {I, V}
+        new{I, V}(data)
+    end
+end
+Base.size(v::HostVector) = size(v.data)
+Base.getindex(v::HostVector, i::Int) = v.data[i]
+Base.IndexStyle(::Type{<:HostVector}) = IndexLinear()
+
+# outer constructor: infer both parameters
+HostVector(v::V) where {V <: AbstractVector} = HostVector{eltype(V), V}(v)
+
+# identity (also resolves the ambiguity with Base's convert(::Type{T}, ::T) for AbstractArrays)
+Base.convert(::Type{HostVector{I, V}}, v::HostVector{I, V}) where {I, V} = v
+
+# already the right underlying type: just wrap
+Base.convert(::Type{HostVector{I, V}}, v::V) where {I, V <: AbstractVector{I}} =
+    HostVector{I, V}(v)
+
+# different array type or eltype: convert the payload first, then wrap
+Base.convert(::Type{HostVector{I, V}}, v::AbstractVector) where {I, V <: AbstractVector{I}} =
+    HostVector{I, V}(convert(V, v))
+
+# unwrap in the other direction
+Base.convert(::Type{V}, v::HostVector) where {V <: Vector} = convert(V, v.data)
+
 ######################################################################################################
 # Abstract type for all fields
 ######################################################################################################
@@ -212,7 +246,7 @@ struct Connectivity{
     IV <: AbstractVector{I}
 } <: AbstractBlockField{I, IV}
     data::IV
-    layout::BlockLayout{I, Vector{I}}
+    layout::BlockLayout{I, <:HostVector}
 
     function Connectivity(mats::Vector{<:AbstractMatrix{<:Integer}})
         nblocks = length(mats)
@@ -225,6 +259,9 @@ struct Connectivity{
             offset += nepe * nelem
         end
         data = mapreduce(vec, vcat, mats)
+        nepes = HostVector(nepes)
+        nelems = HostVector(nelems)
+        offsets = HostVector(offsets)
         layout = BlockLayout(nblocks, nepes, nelems, offsets)
         new{eltype(data), typeof(data)}(data, layout)
     end
@@ -398,10 +435,16 @@ struct L2Field{
     NF
 } <: AbstractDiscontinuousField{I, T, IV, TV}
     data::TV              # flat storage (CPU or GPU)
-    layout::BlockLayout{I, Vector{I}}
+    layout::BlockLayout{I, HostVector{I, Vector{I}}}
 
     function L2Field{I, T, IV, TV, NF}(data, layout) where {I, T, IV, TV, NF}
-        new{I, T, IV, TV, NF}(data, layout)
+        layout = BlockLayout(
+            layout.nblocks,
+            HostVector(layout.nepes),
+            HostVector(layout.nelems),
+            HostVector(layout.offsets)
+        )
+        new{I, T, HostVector{I, Vector{I}}, TV, NF}(data, layout)
     end
 
     function L2Field(arrs::Vector{<:AbstractArray{T, 3}}) where T
@@ -417,6 +460,9 @@ struct L2Field{
             offset += nfields * nepes[b] * nelems[b]
         end
         data = mapreduce(vec, vcat, arrs)
+        nepes = HostVector(nepes)
+        nelems = HostVector(nelems)
+        offsets = HostVector(offsets)
         layout = BlockLayout(length(nepes), nepes, nelems, offsets)
         return L2Field{eltype(layout), T, typeof(layout.nelems), typeof(data), nfields}(data, layout)
     end

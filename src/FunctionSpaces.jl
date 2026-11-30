@@ -157,13 +157,15 @@ struct FunctionSpace{
   BTRE,
   RefFEs
 } <: AbstractFunctionSpace
-  block_names::Vector{String}
+  # block_names::Vector{String}
+  block_names::HostVector{String, Vector{String}}
   block_to_ref_fe_id::BTRE
   coords::H1Field{RT, RV, ND}
-  elem_colors::MeshColoring{IT, IV}
+  elem_colors::MeshColoring{IT, IV, HostVector{IT, Vector{IT}}}
   elem_conns::Connectivity{IT, IV}
   # need to remove this mabye?
-  elem_id_maps::Vector{Vector{IT}} # TODO create new type for ID map similar to connectivity
+  # elem_id_maps::Vector{Vector{IT}} # TODO create new type for ID map similar to connectivity
+  # elem_id_maps::Vector{HostVector{IT, Vector{IT}}}   # or a single HostVector-style wrapper around the vector of vectors
   elem_to_facets::Union{Nothing, Connectivity{IT, IV}}
   facet_orientation::Union{Nothing, Connectivity{IT, IV}}
   # need to remove this mabye?
@@ -172,14 +174,15 @@ struct FunctionSpace{
 
   function FunctionSpace{is_juliac_safe, FT}(
     block_names, block_to_ref_fe_id, coords, elem_colors, elem_conns,
-    elem_id_maps, elem_to_facets, facet_orientation, node_id_map, ref_fes
+    #elem_id_maps,
+    elem_to_facets, facet_orientation, node_id_map, ref_fes
   ) where {is_juliac_safe, FT}
     new{
       is_juliac_safe, FT, eltype(elem_conns.data), typeof(elem_conns.data), 
       eltype(coords), typeof(coords.data), size(coords, 1),
       typeof(block_to_ref_fe_id), typeof(ref_fes)
     }(
-      block_names, block_to_ref_fe_id, coords, elem_colors, elem_conns, elem_id_maps,
+      block_names, block_to_ref_fe_id, coords, elem_colors, elem_conns, #elem_id_maps,
       elem_to_facets, facet_orientation, node_id_map, ref_fes
     )
   end
@@ -210,7 +213,9 @@ function FunctionSpace{is_juliac_safe}(
 
   return FunctionSpace{is_juliac_safe, H1Field}(
     mesh.element_block_names, block_to_ref_fe_id, coords, 
-    elem_colors, conns, elem_id_maps, nothing, nothing, mesh.node_id_map, ref_fes
+    elem_colors, conns, 
+    #elem_id_maps,
+    nothing, nothing, mesh.node_id_map, ref_fes
   )
 end
 
@@ -234,7 +239,9 @@ function FunctionSpace{is_juliac_safe}(
 
   return FunctionSpace{is_juliac_safe, HdivField}(
     block_names(mesh), block_to_ref_fe_id, coords, 
-    elem_colors, conns, elem_id_maps, elem_to_facets, facet_orientation, mesh.node_id_map, ref_fes
+    elem_colors, conns,
+    # elem_id_maps,
+    elem_to_facets, facet_orientation, mesh.node_id_map, ref_fes
   )
 end
 
@@ -254,7 +261,9 @@ function FunctionSpace{is_juliac_safe}(
 
   return FunctionSpace{is_juliac_safe, L2Field}(
     block_names(mesh), block_to_ref_fe_id, coords,
-    elem_colors, conns, elem_id_maps, nothing, nothing, mesh.node_id_map, ref_fes
+    elem_colors, conns,
+    # elem_id_maps,
+    nothing, nothing, mesh.node_id_map, ref_fes
   )
 end
 

@@ -35,6 +35,7 @@ GPUArrays = "0c68f7d7-f131-5f86-a1c3-88cf8149b2d7"
 Gmsh = "705231aa-382f-11e9-3f0c-b7cb4346fdeb"
 Metis = "2679e427-3c69-5b7f-982b-ece356f1e94b"
 PartitionedArrays = "5a9dfac6-5c52-46f7-8278-5e2210713be9"
+Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
 
 [extensions]
 AMDGPUExt = ["AMDGPU", "Adapt"]
@@ -44,6 +45,7 @@ GPUArraysExt = ["GPUArrays", "KernelAbstractions", "SparseArrays"]
 GmshExt = "Gmsh"
 MetisExt = "Metis"
 PartitionedArraysExt = "PartitionedArrays"
+ReactantExt = "Reactant"
 
 [compat]
 AMDGPU = "2"
@@ -64,6 +66,7 @@ Metis = "1"
 PartitionedArrays = "0.5"
 PrecompileTools = "1"
 Preferences = "1"
+Reactant = "0.2"
 ReactantCore = "0.1"
 ReferenceFiniteElements = "0.14.7 - 0.14"
 SparseArrays = "1"

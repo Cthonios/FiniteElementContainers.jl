@@ -21,7 +21,7 @@ struct SparseMatrixAssembler{
   mass_storage::RV
   residual_storage::FieldStorage
   residual_unknowns::RV
-  scalar_quadrature_storage::L2Field{Int, Float64, Vector{Int}, RV, 1}
+  scalar_quadrature_storage::L2Field{Int, Float64, HostVector{Int, Vector{Int}}, RV, 1}
   stiffness_storage::RV
   stiffness_action_storage::FieldStorage
   stiffness_action_unknowns::RV

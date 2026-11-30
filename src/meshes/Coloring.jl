@@ -1,6 +1,11 @@
-struct BlockColoring{IT <: Integer, IV <: AbstractVector{IT}}
+struct BlockColoring{
+  IT <: Integer,
+  IV <: AbstractVector{IT},
+  HV <: HostVector
+}
   colors::IV
-  color_offsets::Vector{IT}
+  # color_offsets::Vector{IT}
+  color_offsets::HV
   color_elems::IV
 end
 
@@ -44,7 +49,8 @@ function _build_block_coloring(colors::Vector{IT}, ncolors::Int) where IT
     next[c] += one(IT)
   end
 
-  return BlockColoring{IT, Vector{IT}}(colors, offsets, elems)
+  offsets = HostVector(offsets)
+  return BlockColoring{IT, Vector{IT}, typeof(offsets)}(colors, offsets, elems)
 end
 
 function _color_block!(node_masks::Vector{UInt64}, conn::AbstractMatrix{IT}) where IT
@@ -78,8 +84,12 @@ function _color_block!(node_masks::Vector{UInt64}, conn::AbstractMatrix{IT}) whe
   return colors, max_color
 end
 
-struct MeshColoring{IT <: Integer, IV <: AbstractVector{IT}}
-  blocks::Vector{BlockColoring{IT, IV}}
+struct MeshColoring{
+  IT <: Integer,
+  IV <: AbstractVector{IT},
+  HV <: HostVector
+}
+  blocks::Vector{BlockColoring{IT, IV, HV}}
   num_colors::Int
   shared::Bool
 end
@@ -121,11 +131,12 @@ function MeshColoring(
         bc.color_offsets,
         fill(bc.color_offsets[end], total_colors - nc)
       )
-      blocks[n] = BlockColoring{IT, Vector{IT}}(bc.colors, offsets, bc.color_elems)
+      offsets = HostVector(offsets)
+      blocks[n] = BlockColoring{IT, Vector{IT}, typeof(offsets)}(bc.colors, offsets, bc.color_elems)
     end
   end
 
-  return MeshColoring{IT, Vector{IT}}(
+  return MeshColoring{IT, Vector{IT}, typeof(blocks[1].color_offsets)}(
     blocks, total_colors, share_across_blocks
   )
 end

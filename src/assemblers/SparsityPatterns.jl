@@ -50,8 +50,8 @@ struct SparseMatrixPattern{
   Is::I
   Js::I
   unknown_dofs::I
-  block_start_indices::Vector{Int}
-  max_entries::Vector{Int}
+  block_start_indices::HostVector{Int, Vector{Int}}
+  max_entries::HostVector{Int, Vector{Int}}
   # cache arrays
   klasttouch::I
   csrrowptr::I
@@ -128,7 +128,7 @@ function SparseMatrixPattern(dof_1::DofManager, dof_2::DofManager)
   pattern = SparseMatrixPattern(
     Is, Js, 
     unknown_dofs, 
-    block_start_indices, [n_entries],
+    HostVector(block_start_indices), HostVector([n_entries]),
     # cache arrays
     klasttouch, csrrowptr, csrcolval, csrnzval,
     # additional cache arrays
@@ -362,8 +362,8 @@ struct SparseVectorPattern{
   Is::I
   permutation::I
   unknown_dofs::I
-  block_start_indices::Vector{Int}
-  max_entries::Vector{Int}
+  block_start_indices::HostVector{Int, Vector{Int}}
+  max_entries::HostVector{Int, Vector{Int}}
 end
 
 function SparseVectorPattern(dof::DofManager)
@@ -397,7 +397,7 @@ function SparseVectorPattern(dof::DofManager)
 
   return SparseVectorPattern(
     Is, permutation, unknown_dofs,
-    block_start_indices, [n_entries]
+    HostVector(block_start_indices), HostVector([n_entries])
   )
 end
 
