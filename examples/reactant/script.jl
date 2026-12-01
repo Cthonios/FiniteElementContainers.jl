@@ -1,4 +1,5 @@
 import FiniteElementContainers as FEC
+using CUDA
 using FiniteElementContainers
 using Reactant
 using ReferenceFiniteElements
