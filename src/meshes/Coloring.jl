@@ -1,21 +1,21 @@
-struct BlockColoring{IT <: Integer, IV <: AbstractVector{IT}}
+struct NodalBlockColoring{IT <: Integer, IV <: AbstractVector{IT}}
   colors::IV
   color_offsets::Vector{IT}
   color_elems::IV
 end
 
-num_colors(bc::BlockColoring) = length(bc.color_offsets) - 1
+num_colors(bc::NodalBlockColoring) = length(bc.color_offsets) - 1
 
 # currently not GPU safe
-function get_elements_by_color(bc::BlockColoring, c::Integer)
+function get_elements_by_color(bc::NodalBlockColoring, c::Integer)
   @boundscheck 1 <= c <= num_colors(bc) || throw(BoundsError(bc, c))
   return @view bc.color_elems[bc.color_offsets[c]:bc.color_offsets[c + 1] - 1]
 end
 
 # stuff for main struct setup below.
 # current design is as follows
-# MeshColoring is created off the mesh and the FunctionSpace will
-# store a Vector of BlockColoring ordered in a way consistent with
+# NodalColoring is created off the mesh and the FunctionSpace will
+# store a Vector of NodalBlockColoring ordered in a way consistent with
 # other block ordered containers
 
 # needs to run off of mesh connectivity, not FunctionSpace connectivity
@@ -44,7 +44,7 @@ function _build_block_coloring(colors::Vector{IT}, ncolors::Int) where IT
     next[c] += one(IT)
   end
 
-  return BlockColoring{IT, Vector{IT}}(colors, offsets, elems)
+  return NodalBlockColoring{IT, Vector{IT}}(colors, offsets, elems)
 end
 
 function _color_block!(node_masks::Vector{UInt64}, conn::AbstractMatrix{IT}) where IT
@@ -62,7 +62,7 @@ function _color_block!(node_masks::Vector{UInt64}, conn::AbstractMatrix{IT}) whe
     free = ~used
     if free == 0
       error("Mesh coloring needs more than $(_MAX_COLORS) colors. " *
-            "Increase mask width in MeshColoring.jl (e.g. use a tuple of UInt64 words).")
+            "Increase mask width in NodalColoring.jl (e.g. use a tuple of UInt64 words).")
     end
     c = trailing_zeros(free) + 1
     bit = UInt64(1) << (c - 1)
@@ -78,13 +78,13 @@ function _color_block!(node_masks::Vector{UInt64}, conn::AbstractMatrix{IT}) whe
   return colors, max_color
 end
 
-struct MeshColoring{IT <: Integer, IV <: AbstractVector{IT}}
-  blocks::Vector{BlockColoring{IT, IV}}
+struct NodalColoring{IT <: Integer, IV <: AbstractVector{IT}}
+  blocks::Vector{NodalBlockColoring{IT, IV}}
   num_colors::Int
   shared::Bool
 end
 
-function MeshColoring(
+function NodalColoring(
     mesh::AbstractMesh;
     share_across_blocks::Bool = true
 )
@@ -99,7 +99,7 @@ function MeshColoring(
 
   node_masks = zeros(UInt64, n_nodes)
 
-  blocks = BlockColoring{IT, Vector{IT}}[]
+  blocks = NodalBlockColoring{IT, Vector{IT}}[]
   total_colors = 0
 
   for name in block_names
@@ -121,17 +121,17 @@ function MeshColoring(
         bc.color_offsets,
         fill(bc.color_offsets[end], total_colors - nc)
       )
-      blocks[n] = BlockColoring{IT, Vector{IT}}(bc.colors, offsets, bc.color_elems)
+      blocks[n] = NodalBlockColoring{IT, Vector{IT}}(bc.colors, offsets, bc.color_elems)
     end
   end
 
-  return MeshColoring{IT, Vector{IT}}(
+  return NodalColoring{IT, Vector{IT}}(
     blocks, total_colors, share_across_blocks
   )
 end
 
 # currently not GPU safe
-function color_sizes(mc::MeshColoring)
+function color_sizes(mc::NodalColoring)
   sizes = zeros(Int, mc.num_colors)
   for bc in values(mc.blocks)
     for c in 1:num_colors(bc)
@@ -141,19 +141,19 @@ function color_sizes(mc::MeshColoring)
   return sizes
 end
 
-function get_element_block_colors(coloring::MeshColoring, block::Integer)
+function get_element_block_colors(coloring::NodalColoring, block::Integer)
     return coloring.blocks[block].colors
 end
 
-function get_elements_by_color(coloring::MeshColoring, block::Integer, c::Integer)
+function get_elements_by_color(coloring::NodalColoring, block::Integer, c::Integer)
     return get_elements_by_color(coloring.blocks[block], c)
 end
 
-function num_colors(coloring::MeshColoring)
+function num_colors(coloring::NodalColoring)
   return coloring.num_colors
 end
 
-function validate_coloring(mesh::AbstractMesh, mc::MeshColoring; verbose::Bool = false)
+function validate_coloring(mesh::AbstractMesh, mc::NodalColoring; verbose::Bool = false)
   n_nodes = 0
   for name in mesh.element_block_names
     n_nodes = max(n_nodes, Int(maximum(mesh.element_conns[name])))

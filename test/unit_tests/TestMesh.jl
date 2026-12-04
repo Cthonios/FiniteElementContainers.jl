@@ -110,10 +110,10 @@ end
 function test_mesh_coloring()
   file_name = "mesh/square_quad_mesh.g"
   mesh = UnstructuredMesh(file_name)
-  coloring = FEC.MeshColoring(mesh)
+  coloring = FEC.NodalColoring(mesh)
   @test FEC.validate_coloring(mesh, coloring)
 
-  coloring = FEC.MeshColoring(mesh; share_across_blocks = false)
+  coloring = FEC.NodalColoring(mesh; share_across_blocks = false)
   @test FEC.validate_coloring(mesh, coloring)
 end
 

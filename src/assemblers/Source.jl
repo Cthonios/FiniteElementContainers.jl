@@ -26,27 +26,29 @@ function assemble_vector_source!(storage, pattern, dof, Uu, p)
   X = coordinates(p)
   sources = p.sources
   conns = fspace.elem_conns
-  foreach_block(fspace) do ref_fe, b
-    block_id = sources.block_id_to_source[b]
-    if block_id == -1
-      # do nothing
-    else
-      cache = sources.source_caches[block_id]
-      _assemble_block_vector_source!(
-        storage,
-        conns.data, block_offset(conns, block_id),
-        ref_fe, X, U, cache.vals
-      )
+  for color in 1:num_colors(fspace)
+    foreach_block(color, fspace) do block_elem_ids, ref_fe, b
+      block_id = sources.block_id_to_source[b]
+      if block_id == -1
+        # do nothing
+      else
+        cache = sources.source_caches[block_id]
+        _assemble_block_vector_source!(
+          storage,
+          block_id, block_elem_ids, conns.data, block_offset(conns, block_id),
+          ref_fe, X, U, cache.vals
+        )
+      end
     end
   end
   return nothing
 end
 
 function _assemble_block_vector_source!(
-  field::AbstractField, conns, coffset, ref_fe, X, U, vals
+  field::AbstractField, b::Int, block_elem_ids, conns, coffset, ref_fe, X, U, vals
 )
   # need to maybe make this fec_foreach
-  fec_foraxes(vals, 2; block_size = ASSEMBLE_VECTOR_SOURCE_GPU_BLOCK_SIZE) do e
+  foreach_element(block_elem_ids, b; block_size = ASSEMBLE_VECTOR_SOURCE_GPU_BLOCK_SIZE) do e
     conn = connectivity(ref_fe, conns, e, coffset)
     X_el = _element_level_fields_flat(X, ref_fe, conn)
   
