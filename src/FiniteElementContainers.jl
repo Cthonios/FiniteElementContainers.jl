@@ -277,6 +277,7 @@ include("bcs/BoundaryConditions.jl")
 include("InitialConditions.jl")
 
 include("Formulations.jl")
+include("Scatter.jl")
 include("Physics.jl")
 include("assemblers/Assemblers.jl")
 #

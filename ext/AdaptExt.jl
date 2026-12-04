@@ -415,16 +415,16 @@ function Adapt.adapt_storage(to, int::FEC.AbstractIntegral)
 end
 
 # mesh
-function Adapt.adapt_structure(to, bc::FEC.BlockColoring)
-  return FEC.BlockColoring(
+function Adapt.adapt_structure(to, bc::FEC.NodalBlockColoring)
+  return FEC.NodalBlockColoring(
     adapt(to, bc.colors),
     bc.color_offsets,
     adapt(to, bc.color_elems)
   )
 end
 
-function Adapt.adapt_structure(to, mc::FEC.MeshColoring)
-  return FEC.MeshColoring(
+function Adapt.adapt_structure(to, mc::FEC.NodalColoring)
+  return FEC.NodalColoring(
     map(x -> adapt(to, x), mc.blocks),
     mc.num_colors,
     mc.shared

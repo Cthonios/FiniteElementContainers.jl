@@ -85,7 +85,7 @@ function _assemble_element!(
     for n in axes(conns, 1)
       global_id = n_dofs * (conns[n] - 1) + d
       local_id = n_dofs * (n - 1) + d
-      fec_atomic_add!(storage, global_id, R_el[local_id])
+      storage[global_id] += R_el[local_id]
     end
   end
   return nothing
@@ -172,9 +172,11 @@ end
   _check_element_assembly_supported(assembly_granularity(physics), physics, fname)
 @inline _check_element_assembly_supported(::ByQuadraturePoint, physics, fname) = nothing
 @inline function _check_element_assembly_supported(::ByElement, physics, fname)
-  error("$fname: the in-place assembly kernels are defined per quadrature point " *
-        "and are not available for a physics assembled by element " *
-        "($(typeof(physics))); build the assembler with use_inplace_methods = false.")
+  error(
+    "$fname: the in-place assembly kernels are defined per quadrature point " *
+    "and are not available for a physics assembled by element " *
+    "($(typeof(physics))); build the assembler with use_inplace_methods = false."
+  )
 end
 
 # The element quantity of the return-type assemblies, at either granularity.
@@ -184,7 +186,8 @@ end
 )
   states = ElementState(state_old, state_new, e, b)
   val_el = _element_value(return_type,
-    func(physics, ref_fe, x_el, t, dt, u_el, u_el_old, states, props_el))
+    func(physics, ref_fe, x_el, t, dt, u_el, u_el_old, states, props_el)
+  )
   _store_element_values!(return_type, field, val_el, e)
   return val_el
 end
@@ -423,6 +426,8 @@ function residual(asm::AbstractAssembler)
       side_bs = dof.periodic_side_b_dofs
       res_storage = asm.residual_storage
       fec_foreach(side_as) do n
+        # still need this lock to be safe in the case where we hit
+        # corner nodes potentially. Without it, simple regression tests fail
         fec_atomic_add!(res_storage, side_as[n], res_storage[side_bs[n]])
       end
 

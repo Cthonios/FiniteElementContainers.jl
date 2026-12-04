@@ -158,7 +158,6 @@ function _assemble_element_add!(
 ) where {NDOF1, NDOF2, T, NDOF1xNDOF2}
   start_id = (el_id - 1) * NDOF1xNDOF2 + 1
   for (i, id) in enumerate(start_id:start_id+NDOF1xNDOF2-1)
-    # fec_atomic_add!(storage, id, K_el.data[i])
     Atomix.@atomic storage[id] += K_el.data[i]
   end
   return nothing

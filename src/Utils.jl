@@ -277,6 +277,53 @@ end
     quote $(exprs...) end
 end
 
+# new methods below that source use
+@generated function foreach_block(
+    f,
+    color::Integer,
+    fspace::FunctionSpace{false, IT, IV, BTRE, C, R}
+) where {IT, IV, BTRE, C, R}
+    stmts = Expr(:block)
+    # NOTE need to grab one of the NamedTuple types to get the field count
+    ref_fes_type = fieldtype(fspace, :ref_fes)
+    N = fieldcount(ref_fes_type)
+    for k in 1:N
+        push!(stmts.args, quote
+            f(
+                get_elements_by_color(fspace, $k, color),
+                block_reference_element(fspace, $k), $k
+            )
+        end)
+    end
+    return stmts
+end
+
+@generated function foreach_block(
+    f,
+    color::Integer,
+    fspace::FunctionSpace{true, IT, IV, BTRE, C, R}
+) where {IT, IV, BTRE, C, R}
+    exprs = map(1:MAX_BLOCKS) do i
+        # For each slot i, generate a branch over ALL possible ref_fe indices
+        # block_to_ref_fe_id[i] == -1 means inactive block
+        # Otherwise it's 1..length(REFS) — enumerate them all statically
+        n_refs = length(BTRE.parameters)
+        ref_dispatches = map(1:n_refs) do j
+            quote
+                if fspace.block_to_ref_fe_id[$i] == $j
+                    f(get_elements_by_color(fspace, $i, color), fspace.ref_fes[$j], $i)
+                end
+            end
+        end
+        quote
+            if fspace.block_to_ref_fe_id[$i] != -1
+                $(ref_dispatches...)
+            end
+        end
+    end
+    quote $(exprs...) end
+end
+
 """
 takes in element colors and block id
 """
