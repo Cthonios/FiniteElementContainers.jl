@@ -81,6 +81,48 @@ function scatter_with_gradients_and_gradients!(
   return nothing
 end
 
+# case useful for geometric stiffness like quantities
+function scatter_with_gradients_and_gradients!(
+  storage::AbstractVector,
+  form::AbstractElementFormulation{ND, NF},
+  e,
+  conns,
+  ∇N_X,
+  val::Union{SymmetricTensor{2, 3, T, 6}, Tensor{2, 3, T, 9}},
+  row_dof_start = 1,
+  col_dof_start = 1
+) where {ND, NF, T <: Number}
+
+  @assert ND == size(∇N_X, 2)
+  @boundscheck row_dof_start + ND - 1 <= NF || throw(BoundsError("Bad row dof id", row_dof_start))
+  @boundscheck col_dof_start + ND - 1 <= NF || throw(BoundsError("Bad col dof id", col_dof_start))
+
+  N        = size(∇N_X, 1)
+  NDPE     = N * NF
+  start_id = (e - 1) * NDPE^2 + 1
+
+  for b in 1:N
+    # t[J] = σ[J, L] * ∇N_b[L]
+    t = Vec{ND, T}(J -> sum(ntuple(L -> val[J, L] * ∇N_X[b, L], Val(ND))))
+
+    for a in 1:N
+      k_ab = zero(T)
+      for J in 1:ND
+        k_ab += ∇N_X[a, J] * t[J]
+      end
+
+      # same value on each displacement component, no coupling between them
+      for i in 1:ND
+        row = (a - 1) * NF + row_dof_start + i - 1
+        col = (b - 1) * NF + col_dof_start + i - 1
+        idx = start_id + (row - 1) * NDPE + col - 1
+        storage[idx] += k_ab
+      end
+    end
+  end
+
+  return nothing
+end
 
 """
 Case for total lagrange formulations
@@ -97,39 +139,63 @@ function scatter_with_gradients_and_gradients!(
   row_dof_start = 1,
   col_dof_start = 1
 ) where {ND, NF, T <: Number}
+  _scatter_stiffness!(Tensor{2, ND, T, 9}, storage, form, e, ∇N_X, A,
+                      row_dof_start, col_dof_start)
+end
+
+function scatter_with_gradients_and_gradients!(
+  storage::AbstractVector,
+  form::AbstractElementFormulation{ND, NF},
+  e,
+  conns,
+  ∇N_X,
+  A::SymmetricTensor{4, 3, T, 36};
+  row_dof_start = 1,
+  col_dof_start = 1
+) where {ND, NF, T <: Number}
+  _scatter_stiffness!(SymmetricTensor{2, ND, T, 6}, storage, form, e, ∇N_X, A,
+                      row_dof_start, col_dof_start)
+end
+
+@inline function _scatter_stiffness!(
+  ::Type{S2},
+  storage,
+  ::AbstractElementFormulation{ND, NF},
+  e,
+  ∇N_X,
+  A,
+  row_dof_start,
+  col_dof_start
+) where {S2, ND, NF}
 
   @assert ND == size(∇N_X, 2)
   @boundscheck row_dof_start + ND - 1 <= NF || throw(BoundsError("Bad row dof id", row_dof_start))
   @boundscheck col_dof_start + ND - 1 <= NF || throw(BoundsError("Bad col dof id", col_dof_start))
 
-  K_voigt = extract_stiffness(form, A)
-
+  T        = eltype(A)
   N        = size(∇N_X, 1)
   NDPE     = N * NF
   start_id = (e - 1) * NDPE^2 + 1
 
   for n2 in 1:N
+    g2 = Vec{ND, T}(L -> ∇N_X[n2, L])
+
     for d2 in 1:ND
+      col = (n2 - 1) * NF + col_dof_start + d2 - 1
+
+      # S[i, J] = A[i, J, d2, L] * g2[L]
+      S = S2((i, J) -> sum(ntuple(L -> A[i, J, d2, L] * g2[L], Val(ND))))
+
       for n1 in 1:N
         for d1 in 1:ND
+          row = (n1 - 1) * NF + row_dof_start + d1 - 1
 
           contrib = zero(T)
-
-          for j1 in 1:ND
-            a = (j1 - 1) * ND + d1
-
-            for j2 in 1:ND
-              b = (j2 - 1) * ND + d2
-
-              contrib += ∇N_X[n1, j1] * K_voigt[a, b] * ∇N_X[n2, j2]
-            end
+          for J in 1:ND
+            contrib += S[d1, J] * ∇N_X[n1, J]
           end
 
-          row = (n1 - 1) * NF + row_dof_start + d1 - 1
-          col = (n2 - 1) * NF + col_dof_start + d2 - 1
-
           idx = start_id + (row - 1) * NDPE + col - 1
-
           storage[idx] += contrib
         end
       end
@@ -138,6 +204,59 @@ function scatter_with_gradients_and_gradients!(
 
   return nothing
 end
+
+# old implementation
+# function scatter_with_gradients_and_gradients!(
+#   storage::AbstractVector,
+#   form::AbstractElementFormulation{ND, NF},
+#   e,
+#   conns,
+#   ∇N_X,
+#   A::Tensor{4, 3, T, 81};
+#   row_dof_start = 1,
+#   col_dof_start = 1
+# ) where {ND, NF, T <: Number}
+
+#   @assert ND == size(∇N_X, 2)
+#   @boundscheck row_dof_start + ND - 1 <= NF || throw(BoundsError("Bad row dof id", row_dof_start))
+#   @boundscheck col_dof_start + ND - 1 <= NF || throw(BoundsError("Bad col dof id", col_dof_start))
+
+#   K_voigt = extract_stiffness(form, A)
+
+#   N        = size(∇N_X, 1)
+#   NDPE     = N * NF
+#   start_id = (e - 1) * NDPE^2 + 1
+
+#   for n2 in 1:N
+#     for d2 in 1:ND
+#       for n1 in 1:N
+#         for d1 in 1:ND
+
+#           contrib = zero(T)
+
+#           for j1 in 1:ND
+#             a = (j1 - 1) * ND + d1
+
+#             for j2 in 1:ND
+#               b = (j2 - 1) * ND + d2
+
+#               contrib += ∇N_X[n1, j1] * K_voigt[a, b] * ∇N_X[n2, j2]
+#             end
+#           end
+
+#           row = (n1 - 1) * NF + row_dof_start + d1 - 1
+#           col = (n2 - 1) * NF + col_dof_start + d2 - 1
+
+#           idx = start_id + (row - 1) * NDPE + col - 1
+
+#           storage[idx] += contrib
+#         end
+#       end
+#     end
+#   end
+
+#   return nothing
+# end
 
 function scatter_with_gradients_and_gradients!(
   storage::AbstractField,
@@ -170,6 +289,52 @@ function scatter_with_gradients_and_gradients!(
     end
 
     storage[global_id] += contrib
+  end
+
+  return nothing
+end
+
+function scatter_with_gradients_and_gradients!(
+  storage::AbstractField,
+  form::AbstractElementFormulation{ND, NF},
+  e,
+  conns,
+  ∇N_X,
+  A::SymmetricTensor{4, 3, T, 36},
+  v_el::SVector{NDPE, T};
+  row_dof_start = 1,
+  col_dof_start = 1
+) where {ND, NF, T <: Number, NDPE}
+
+  @assert ND == size(∇N_X, 2)
+  @assert NDPE == length(conns) * NF
+  @boundscheck row_dof_start + ND - 1 <= NF || throw(BoundsError("Bad row dof id", row_dof_start))
+  @boundscheck col_dof_start + ND - 1 <= NF || throw(BoundsError("Bad col dof id", col_dof_start))
+
+  N = size(∇N_X, 1)
+
+  # H[k, l] = Σ_n v[n, k] * ∇N_X[n, l], padded with zeros to 3D
+  H = zero(Tensor{2, 3, T})
+  for n in 1:N
+    offset = NF * (n - 1) + col_dof_start - 1
+    v_n = Vec{3, T}(k -> k <= ND ? v_el[offset + k] : zero(T))
+    g_n = Vec{3, T}(l -> l <= ND ? T(∇N_X[n, l]) : zero(T))
+    H += v_n ⊗ g_n
+  end
+
+  # σ = A : ε
+  σ = A ⊡ symmetric(H)
+
+  # r[n, i] = Σ_j σ[i, j] * ∇N_X[n, j]
+  for n in 1:N
+    offset = NF * (conns[n] - 1) + row_dof_start - 1
+    for i in 1:ND
+      contrib = zero(T)
+      for j in 1:ND
+        contrib += σ[i, j] * ∇N_X[n, j]
+      end
+      storage[offset + i] += contrib
+    end
   end
 
   return nothing
