@@ -319,6 +319,33 @@ function test_matrix_free_action_mechanics(bc_func, mesh, physics, props, times,
   end
 end
 
+function _hvp_allocations(assemble!::F1, asm, func::F2, Uu, Vu, p) where {F1, F2}
+  assemble!(asm, func, Uu, Vu, p)
+  hvp(asm, Vu)
+  return @allocated begin
+    assemble!(asm, func, Uu, Vu, p)
+    hvp(asm, Vu)
+  end
+end
+
+function test_matrix_action_allocations(bc_func, mesh, physics, props, times, u)
+  # spawning tasks allocates, so this only holds for serial runs
+  Threads.nthreads() == 1 || return nothing
+  dbcs = DirichletBC[
+    DirichletBC("displ_x", bc_func; sideset_name = "boundary")
+    DirichletBC("displ_y", bc_func; sideset_name = "boundary")
+  ]
+  for use_condensed in [false, true]
+    asm = SparseMatrixAssembler(u; use_condensed = use_condensed, use_inplace_methods = true)
+    p = create_parameters(mesh, asm, physics, props; dirichlet_bcs = dbcs, times = times)
+    FiniteElementContainers.initialize!(p)
+    Uu = create_unknowns(asm)
+    Vu = create_unknowns(asm)
+    @test _hvp_allocations(assemble_matrix_action!, asm, stiffness_action!, Uu, Vu, p) == 0
+    @test _hvp_allocations(assemble_matrix_free_action!, asm, stiffness_action, Uu, Vu, p) == 0
+  end
+end
+
 function test_as_matrix_free_mechanics(bc_func, mesh, physics, props, times, u)
   # as_matrix_free(asm) is the transfer-time companion of matrix_free=true:
   # a copy of a full assembler with the sparse pattern and matrix value
@@ -594,6 +621,7 @@ end
   bc_func, mesh, physics, props, times, u = _assembler_helper_mechanics()
   test_assembler_consistency_mechanics(bc_func, mesh, physics, props, times, u)
   test_matrix_free_action_mechanics(bc_func, mesh, physics, props, times, u)
+  test_matrix_action_allocations(bc_func, mesh, physics, props, times, u)
   test_as_matrix_free_mechanics(bc_func, mesh, physics, props, times, u)
   test_matrix_free_action_full_mechanics(bc_func, mesh, physics, props, times, u)
   test_lumped_mass_mechanics(bc_func, mesh, physics, props, times, u)

@@ -21,8 +21,8 @@ end
 $(TYPEDSIGNATURES)
 """
 function assemble_matrix_free_action!(
-  storage, pattern, dof, func_action, Uu, Vu, p
-)
+  storage, pattern, dof, func_action::F, Uu, Vu, p
+) where F <: Function
   fill!(storage, zero(eltype(storage)))
   fspace = function_space(dof)
   X = coordinates(p)
@@ -53,7 +53,7 @@ end
 
 function _assemble_block_matrix_free_action!(
   field::AbstractField,
-  func_action::Function,
+  func_action::F,
   b::Int,
   physics::AbstractPhysics,
   t::T, Δt::T,
@@ -62,6 +62,7 @@ function _assemble_block_matrix_free_action!(
   X::AbstractField, U::Solution, U_old::Solution, V::Solution;
   gpu_block_size = 256
 ) where {
+  F        <: Function,
   T        <: Number,
   Solution <: AbstractField
 }
@@ -137,8 +138,8 @@ end
 $(TYPEDSIGNATURES)
 """
 function assemble_matrix_free_action_full!(
-  storage, pattern, dof, func_action, U_full, v_full, p
-)
+  storage, pattern, dof, func_action::F, U_full, v_full, p
+) where F <: Function
   fill!(storage, zero(eltype(storage)))
   fspace = function_space(dof)
   X = coordinates(p)
@@ -198,9 +199,9 @@ end
 $(TYPEDSIGNATURES)
 """
 function assemble_matrix_action!(
-  storage, pattern, dof, func, Uu, Vu, p;
+  storage, pattern, dof, func::F, Uu, Vu, p;
   use_inplace_methods::Bool = false
-)
+) where F <: Function
   fill!(storage, zero(eltype(storage)))
   fspace = function_space(dof)
   X = coordinates(p)
@@ -246,7 +247,7 @@ end
 
 function _assemble_block_matrix_action!(
   field::AbstractField, 
-  func::Function,
+  func::F,
   b::Int,
   physics::AbstractPhysics,
   t::T, Δt::T,
@@ -256,6 +257,7 @@ function _assemble_block_matrix_action!(
   return_type;
   gpu_block_size = 256
 ) where {
+  F        <: Function,
   T        <: Number,
   Solution <: AbstractField
 }
@@ -276,7 +278,7 @@ end
 
 function _assemble_block_matrix_action!(
   field,
-  func!::Function,
+  func!::F,
   b::Int,
   physics::AbstractPhysics,
   t::T, Δt::T,
@@ -285,6 +287,7 @@ function _assemble_block_matrix_action!(
   X::AbstractField, U::Solution, U_old::Solution, V::Solution;
   gpu_block_size = 256
 ) where {
+  F        <: Function,
   T        <: Number,
   Solution <: AbstractField
 }
