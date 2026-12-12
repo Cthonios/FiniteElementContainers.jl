@@ -8,6 +8,7 @@ const elem_type_map = Dict{String, Any}(
   "TRI3"    => Tri,
   "TRI6"    => Tri,
   "TET"     => Tet,
+  "TET4"    => Tet,
   "TETRA"   => Tet,
   "TETRA4"  => Tet,
   "TETRA10" => Tet,
@@ -193,74 +194,76 @@ function rigid_body_modes(mesh::AbstractMesh)
   return modes
 end
 
-# TODO might need to be careful about int types below
+"""
+$(TYPEDSIGNATURES)
+Write `mesh` to the exodus file `file_name`, overwriting it if it exists. This
+includes the element blocks, node sets, side sets and the node and element ids.
+"""
 function write_to_file(mesh::AbstractMesh, file_name::String; force::Bool = false)
-  if force && isfile(file_name)
-    Base.rm(file_name; force = true)
-  end
-
-  # initialization parameters
-  num_dim, num_nodes = size(mesh.nodal_coords)
-  num_elems          = mapreduce(x -> size(x, 2), +, values(mesh.element_conns))
-  num_elem_blks      = length(mesh.element_conns)
-  # num_side_sets      = length(mesh.sideset_elems)
-  # num_node_sets      = length(mesh.nodeset_nodes)
-  num_side_sets      = 0
-  num_node_sets      = 0
-
-  # make init
-  init = Initialization{Int32}(
-    num_dim, num_nodes, num_elems,
-    num_elem_blks, num_node_sets, num_side_sets
-  )
-
-  # create exo
   if isfile(file_name)
     rm(file_name; force = force)
   end
+
+  num_dim, num_nodes = size(mesh.nodal_coords)
+  el_ids = reduce(vcat, block_id_maps(mesh))
+
+  init = Initialization{Int32}(
+    num_dim, num_nodes, length(el_ids),
+    length(block_names(mesh)), length(mesh.nodeset_names), length(mesh.sideset_names)
+  )
   exo = ExodusDatabase{Int32, Int32, Int32, eltype(mesh.nodal_coords)}(
     file_name, "w", init
   )
 
-  # write coordinates
-  coords = mesh.nodal_coords |> collect
-  write_coordinates(exo, coords)
-
-  # write node map
-  # TODO
-  # write_id_map(exo, NodeMap, convert.(Int32, mesh.node_id_map))
-
-  # write block names
-  write_names(exo, Exodus.Block, block_names(mesh))
-
-  # TODO write block id maps
-  # Blocks are written in ascending block id, matching the order the names were
-  # just written in -- iterating the id => name `Dict` directly would write them
-  # in hash order and pair each block with another block's name.
-  for n in sort!(collect(keys(mesh.element_block_names_map)))
-    block_name = mesh.element_block_names_map[n]
-    el_type = mesh.element_types[block_name]
-    conn = mesh.element_conns[block_name]
-    write_block(exo, n, String(el_type), conn |> collect)
+  try
+    write_coordinates(exo, collect(mesh.nodal_coords))
+    write_id_map(exo, NodeMap, convert(Vector{Int32}, mesh.node_id_map))
+    write_id_map(exo, ElementMap, convert(Vector{Int32}, el_ids))
+    _write_blocks(exo, mesh)
+    _write_nodesets(exo, mesh)
+    _write_sidesets(exo, mesh, el_ids)
+  finally
+    close(exo)
   end
+  return nothing
+end
 
-  # TODO write nodesets
-  # for (n, name) in mesh.nodeset_names
-  #   nodes = mesh.nodeset_nodes[name]
-  #   nset = NodeSet(Int32(n), convert.(Int32, nodes))
-  #   write_set(exo, nset)
-  # end
-  # names = map(String, values(mesh.nodeset_names))
-  # write_names(exo, NodeSet, names)
+# Blocks are written in canonical order since this is what numbers the elements
+function _write_blocks(exo, mesh)
+  block_ids = Dict(name => id for (id, name) in mesh.element_block_names_map)
+  for name in block_names(mesh)
+    id = Int32(block_ids[name])
+    write_block(exo, id, mesh.element_types[name], mesh.element_conns[name])
+    write_name(exo, Exodus.Block, id, name)
+  end
+end
 
-  # TODO write nodesets
-  # for (n, name) in mesh.sideset_names
-  #   elems = mesh.sideset_elems[name]
-  #   nodes = mesh.sideset_nodes[name]
-  #   sides = mesh.sideset_sides[name]
-  # end
+# exodus does not accept the entries of an empty set, only its size
+_write_set(exo, set) =
+  length(set) > 0 ? write_set(exo, set) : Exodus.write_set_parameters(exo, set)
 
-  close(exo)
+function _write_nodesets(exo, mesh)
+  for id in sort!(collect(keys(mesh.nodeset_names)))
+    name = mesh.nodeset_names[id]
+    nset = NodeSet(Int32(id), convert(Vector{Int32}, mesh.nodeset_nodes[name]))
+    _write_set(exo, nset)
+    write_name(exo, nset, name)
+  end
+end
+
+# The mesh refers to the elements of a side set by id but exodus stores their
+# position in the file
+function _write_sidesets(exo, mesh, el_ids)
+  el_numbers = Dict(zip(el_ids, eachindex(el_ids)))
+  for id in sort!(collect(keys(mesh.sideset_names)))
+    name = mesh.sideset_names[id]
+    elems = Int32[el_numbers[e] for e in mesh.sideset_elems[name]]
+    sides = convert(Vector{Int32}, mesh.sideset_sides[name])
+    # exodus derives the nodes from the elements and sides
+    sset = SideSet(Int32(id), elems, sides, Int32[], Int32[])
+    _write_set(exo, sset)
+    write_name(exo, sset, name)
+  end
 end
 
 include("StructuredMesh.jl")

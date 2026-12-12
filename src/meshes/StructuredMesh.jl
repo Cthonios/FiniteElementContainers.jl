@@ -2,6 +2,14 @@
 $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
+
+Mesh of a rectangle or box with corners `mins` and `maxs` and `counts` nodes in
+each direction. `element_type` is one of `"quad"`, `"tri"`, `"hex"` or `"tet"`
+(or `"quad4"`, `"tri3"`, `"hex8"`, `"tet4"`), in any case.
+
+There is a single block, `"block_1"`, and a node set and a side set for each of
+`"left"`, `"right"` (x), `"bottom"`, `"top"` (y) and, in 3D, `"back"`,
+`"front"` (z).
 """
 struct StructuredMesh{
     ND,
@@ -48,7 +56,11 @@ function StructuredMesh(element_type, mins, maxs, counts)
         sideset_elems, sideset_nodes, sideset_sides, sideset_side_nodes = 
             _quad4_structured_mesh_data(mins, maxs, counts)
     elseif element_type in ("TET", "TET4")
-        @assert false "Implement tet case"
+        element_type = "TET4"
+        num_dims = 3
+        nodal_coords, element_conns, nodeset_nodes,
+        sideset_elems, sideset_nodes, sideset_sides, sideset_side_nodes = 
+            _tet4_structured_mesh_data(mins, maxs, counts)
     elseif element_type in ("TRI", "TRI3")
         element_type = "TRI3"
         num_dims = 2
@@ -81,6 +93,12 @@ function StructuredMesh(element_type, mins, maxs, counts)
         sideset_sides, sideset_side_nodes
     )
 end
+
+"""
+$(TYPEDSIGNATURES)
+There is no file to copy so the mesh is written to `new_file`.
+"""
+copy_mesh(mesh::StructuredMesh, new_file::String) = write_to_file(mesh, new_file)
 
 function _hex8_structured_mesh_data(mins, maxs, counts)
     N_x, N_y, N_z = counts
@@ -202,6 +220,40 @@ function _quad4_ssets(conns, N_x, N_y)
     )
     sides = Dict("bottom" => 1, "right" => 2, "top" => 3, "left" => 4)
     return _structured_ssets(Quad{Lagrange, 1}(), conns, elems, sides)
+end
+
+# Each hex is split into the six tets that contain its diagonal from node 1 to
+# node 7, one for each order of the axes in which the edges from node 1 to node 7
+# can be walked. Opposite hex faces are split along parallel diagonals, so the
+# tets of neighboring hexes match.
+const _hex8_to_tet4s = [
+    1 1 1 1 1 1
+    2 4 5 6 8 3
+    3 8 6 2 5 4
+    7 7 7 7 7 7
+]
+
+function _tet4_structured_mesh_data(mins, maxs, counts)
+    coords, hex_conns, nodeset_nodes, hex_sideset_elems, _... =
+        _hex8_structured_mesh_data(mins, maxs, counts)
+    conns = reshape(hex_conns[vec(_hex8_to_tet4s), :], 4, :)
+    return coords, conns, nodeset_nodes, _tet4_ssets(conns, hex_sideset_elems)...
+end
+
+function _tet4_ssets(conns, hex_sideset_elems)
+    # the two tets of a hex on each of its faces
+    tets = Dict(
+        "bottom" => [3, 4], "right" => [1, 4], "top" => [2, 6],
+        "left" => [2, 5], "back" => [1, 6], "front" => [3, 5]
+    )
+    elems = Dict(
+        name => [6 * (e - 1) + t for t in tets[name], e in hex_elems]
+        for (name, hex_elems) in hex_sideset_elems
+    )
+    # faces through node 7 of the hex are opposite to node 1 of the tet and
+    # those through node 1 are opposite to node 4
+    sides = Dict("bottom" => 4, "right" => 2, "top" => 2, "left" => 4, "back" => 4, "front" => 2)
+    return _structured_ssets(Tet{Lagrange, 1}(), conns, elems, sides)
 end
 
 function _tri3_structured_mesh_data(mins, maxs, counts)

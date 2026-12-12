@@ -8,6 +8,7 @@ const _default_p = Dict{String, Int}(
   "TRI3"    => 1,
   "TRI6"    => 2,
   "TET"     => 1,
+  "TET4"    => 1,
   "TETRA"   => 1,
   "TETRA4"  => 1,
   "TETRA10" => 2,

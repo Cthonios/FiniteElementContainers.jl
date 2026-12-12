@@ -369,7 +369,7 @@ Meshes may be written back to disk using
 write_to_file(mesh, "output.g")
 ```
 
-which currently outputs Exodus meshes.
+which currently outputs Exodus meshes, including the element blocks, node sets, side sets, and the node and element ids. An existing file is overwritten.
 
 This allows generated meshes or modified connectivity to be saved for visualization or reuse.
 
@@ -475,7 +475,7 @@ Order = [:type, :function]
 ```
 
 # Structured Meshes
-Simple structured meshes on rectangles or parallepipeds can be create through ```StructuredMesh``` mesh type.
+Simple structured meshes of quads or tris on rectangles and of hexes or tets on parallelepipeds can be created through the ```StructuredMesh``` mesh type.
 
 ```@autodocs
 Modules = [FiniteElementContainers]

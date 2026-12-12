@@ -22,6 +22,16 @@ function test_structured_mesh()
   @test all(coords[1, mesh.nodeset_nodes["left"]] .≈ 0.)
   @test all(coords[3, mesh.nodeset_nodes["back"]] .≈ 0.)
 
+  # Tet4 test, the 6 tets of a single hex
+  mesh = StructuredMesh("tet", (0., 0., 0.), (1., 1., 1.), (2, 2, 2))
+  @test mesh.element_types["block_1"] == "TET4"
+  @test mesh.element_conns["block_1"] == [
+    1 1 1 1 1 1;
+    2 3 5 6 7 4;
+    4 7 6 2 5 3;
+    8 8 8 8 8 8
+  ]
+
   # Quad4 test
   mesh = StructuredMesh("quad", (0., 0.), (1., 1.), (3, 3))
   coords = mesh.nodal_coords
@@ -81,11 +91,25 @@ function test_structured_mesh_sets(elem_type, element)
   @test [extrema(X[d, :]) for d in 1:ND] == collect(zip(mins, maxs))
   @test length(unique(eachcol(Array(X)))) == prod(counts)
 
-  # every element has positive volume
-  for conn in eachcol(conns)
-    edges = X[:, conn[ND == 3 ? [2, 4, 5] : [2, size(conns, 1)]]] .- X[:, conn[1]]
-    @test det(edges) > 0.
+  # every element has the same positive volume and together they fill the box
+  is_simplex = size(conns, 1) == ND + 1
+  corners = is_simplex ? (2:ND + 1) : (ND == 3 ? [2, 4, 5] : [2, 4])
+  volumes = map(eachcol(conns)) do conn
+    det(X[:, conn[corners]] .- X[:, conn[1]]) / (is_simplex ? factorial(ND) : 1)
   end
+  @test all(volumes .≈ prod(maxs .- mins) / length(volumes))
+
+  # a side belongs to two elements or is in exactly one side set
+  side_counts = Dict{Vector{Int}, Int}()
+  for conn in eachcol(conns), dofs in eachcol(side_dofs)
+    side = sort(conn[dofs])
+    side_counts[side] = get(side_counts, side, 0) + 1
+  end
+  @test all(in((1, 2)), values(side_counts))
+  boundary = sort([side for (side, count) in side_counts if count == 1])
+  @test boundary == sort(
+    [sort(side) for sides in values(mesh.sideset_side_nodes) for side in eachcol(sides)]
+  )
 
   planes = Dict(
     "left" => (1, mins[1]), "right" => (1, maxs[1]),
@@ -103,8 +127,8 @@ function test_structured_mesh_sets(elem_type, element)
     @test sort(mesh.sideset_nodes[name]) == nodes
 
     elems, sides = mesh.sideset_elems[name], mesh.sideset_sides[name]
-    n_quads = prod(counts[n] - 1 for n in 1:ND if n != d)
-    @test length(elems) == length(sides) == n_quads
+    n_sides = prod(counts[n] - 1 for n in 1:ND if n != d) * (is_simplex ? ND - 1 : 1)
+    @test length(elems) == length(sides) == n_sides
     @test allunique(elems)
     for (n, (e, s)) in enumerate(zip(elems, sides))
       @test mesh.sideset_side_nodes[name][:, n] == conns[side_dofs[:, s], e]
@@ -113,22 +137,119 @@ function test_structured_mesh_sets(elem_type, element)
   end
 end
 
-function test_write_mesh()
-  # show below is to cover Base.show in tests
+# the order of the sides in a side set does not survive a round trip
+function _sides(mesh, name)
+  side_nodes = reshape(mesh.sideset_side_nodes[name], :, length(mesh.sideset_elems[name]))
+  return sort(collect(zip(
+    mesh.sideset_elems[name], mesh.sideset_sides[name], eachcol(side_nodes)
+  )))
+end
+
+function test_write_mesh(mesh)
   mktempdir() do dir
-    @show mesh = StructuredMesh("hex", (0., 0., 0.), (1., 1., 1.), (3, 3, 3))
-    FiniteElementContainers.write_to_file(mesh, joinpath(dir, "shex.exo"))
+    file_name = joinpath(dir, "mesh.exo")
+    # the second time overwrites the file
+    for _ in 1:2
+      FEC.write_to_file(mesh, file_name)
+    end
+    new_mesh = UnstructuredMesh(file_name)
 
-    mesh = StructuredMesh("quad", (0., 0.), (1., 1.), (3, 3))
-    FiniteElementContainers.write_to_file(mesh, joinpath(dir, "squad.exo"))
+    @test new_mesh.nodal_coords == mesh.nodal_coords
+    @test new_mesh.node_id_map == mesh.node_id_map
+    @test block_names(new_mesh) == block_names(mesh)
+    @test new_mesh.element_block_names_map == mesh.element_block_names_map
+    @test new_mesh.element_types == Dict(k => uppercase(v) for (k, v) in mesh.element_types)
+    @test new_mesh.element_conns == mesh.element_conns
+    @test new_mesh.element_id_maps == mesh.element_id_maps
+    @test new_mesh.element_id_map == reduce(vcat, FEC.block_id_maps(mesh))
 
-    mesh = StructuredMesh("tri", (0., 0.), (1., 1.), (3, 3))
-    FiniteElementContainers.write_to_file(mesh, joinpath(dir, "stri.exo"))
+    @test new_mesh.nodeset_names == mesh.nodeset_names
+    for (name, nodes) in mesh.nodeset_nodes
+      @test new_mesh.nodeset_nodes[name] == sort(nodes)
+    end
 
-    # TODO eventually put an exodiff test below
-    dir1 = Base.source_dir()
-    mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
-    FiniteElementContainers.write_to_file(mesh, joinpath(dir, "umesh.exo"))
+    @test new_mesh.sideset_names == mesh.sideset_names
+    for (name, nodes) in mesh.sideset_nodes
+      @test _sides(new_mesh, name) == _sides(mesh, name)
+      @test sort(unique(new_mesh.sideset_nodes[name])) == sort(unique(nodes))
+    end
+
+    V = FunctionSpace(new_mesh, H1Field, Lagrange)
+    @test sum(num_elements(V, b) for b in eachindex(block_names(V))) == length(new_mesh.element_id_map)
+  end
+end
+
+function test_write_structured_meshes()
+  for elem_type in ("quad", "tri")
+    test_write_mesh(StructuredMesh(elem_type, (0., 0.), (1., 2.), (3, 4)))
+  end
+  for elem_type in ("hex", "tet")
+    # show below is to cover Base.show in tests
+    @show mesh = StructuredMesh(elem_type, (0., 0., 0.), (1., 2., 3.), (3, 4, 5))
+    test_write_mesh(mesh)
+  end
+end
+
+function test_structured_mesh_post_processor()
+  for (elem_type, ND) in (("quad", 2), ("tri", 2), ("hex", 3), ("tet", 3))
+    mesh = StructuredMesh(elem_type, ntuple(_ -> 0., ND), ntuple(_ -> 1., ND), ntuple(d -> d + 2, ND))
+    u = ScalarFunction(FunctionSpace(mesh, H1Field, Lagrange), "u")
+    U = H1Field(sum(Array(mesh.nodal_coords); dims = 1))
+    mktempdir() do dir
+      output_file = joinpath(dir, "output.e")
+      pp = PostProcessor(mesh, output_file, u)
+      write_times(pp, 1, 0.5)
+      write_field(pp, 1, ("u",), U)
+      close(pp)
+
+      exo = ExodusDatabase(output_file, "r")
+      @test Exodus.read_time(exo, 1) == 0.5
+      @test read_values(exo, NodalVariable, 1, "u") == U[1, :]
+      @test read_coordinates(exo) == mesh.nodal_coords
+      close(exo)
+    end
+  end
+end
+
+function test_write_unstructured_meshes()
+  for file_name in ("square_quad_mesh", "multi_block_mesh_quad4_tri3")
+    file_name = "mesh/$file_name.g"
+    mesh = UnstructuredMesh(file_name)
+    test_write_mesh(mesh)
+    if !Sys.iswindows()
+      mktempdir() do dir
+        FEC.write_to_file(mesh, joinpath(dir, "mesh.g"))
+        @test exodiff(joinpath(dir, "mesh.g"), file_name)
+      end
+    end
+  end
+
+  # the element ids are not the positions of the elements in the file
+  mesh = UnstructuredMesh("gmsh/square_meshed_with_tris.msh")
+  @test mesh.element_id_map != eachindex(mesh.element_id_map)
+  test_write_mesh(mesh)
+
+  # block ids which are not the block indices, then also not ascending, and
+  # side sets which are not on the first block
+  mktempdir() do dir
+    mesh = UnstructuredMesh(write_three_block_mesh(joinpath(dir, "three_block.g")))
+    test_write_mesh(mesh)
+
+    for (id, name) in zip((20, 30, 10), BLOCK_NAMES)
+      mesh.element_block_names_map[id] = name
+    end
+    test_write_mesh(mesh)
+
+    # empty sets are kept
+    mesh.nodeset_names[1], mesh.nodeset_nodes["empty"] = "empty", Int[]
+    mesh.sideset_elems["b2_bottom"] = Int[]
+    mesh.sideset_sides["b2_bottom"] = Int[]
+    file_name = joinpath(dir, "empty.g")
+    FEC.write_to_file(mesh, file_name)
+    new_mesh = UnstructuredMesh(file_name)
+    @test isempty(new_mesh.nodeset_nodes["empty"])
+    @test isempty(new_mesh.sideset_elems["b2_bottom"])
+    @test new_mesh.sideset_elems["b3_top"] == mesh.sideset_elems["b3_top"]
   end
 end
 
@@ -162,11 +283,14 @@ end
   for (elem_type, element) in (
     ("hex", Hex{Lagrange, 1}()), ("hex8", Hex{Lagrange, 1}()),
     ("quad", Quad{Lagrange, 1}()), ("quad4", Quad{Lagrange, 1}()),
+    ("tet", Tet{Lagrange, 1}()), ("tet4", Tet{Lagrange, 1}()),
     ("tri", Tri{Lagrange, 1}()), ("tri3", Tri{Lagrange, 1}())
   )
     test_structured_mesh_sets(elem_type, element)
   end
-  test_write_mesh()
+  test_write_structured_meshes()
+  test_write_unstructured_meshes()
+  test_structured_mesh_post_processor()
   test_bad_mesh_file_type()
   test_mesh_topology()
   test_mesh_coloring()

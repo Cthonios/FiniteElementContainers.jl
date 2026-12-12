@@ -24,9 +24,11 @@ end
     test_neumann_assembly(mesh, ("left", "right", "bottom", "top"), (3., 3., 2., 2.))
   end
 
-  mesh = StructuredMesh("hex", (0., 0., 0.), (2., 3., 5.), (3, 4, 5))
-  ssets = ("left", "right", "bottom", "top", "back", "front")
-  test_neumann_assembly(mesh, ssets, (15., 15., 10., 10., 6., 6.))
+  for elem_type in ("hex", "tet")
+    mesh = StructuredMesh(elem_type, (0., 0., 0.), (2., 3., 5.), (3, 4, 5))
+    ssets = ("left", "right", "bottom", "top", "back", "front")
+    test_neumann_assembly(mesh, ssets, (15., 15., 10., 10., 6., 6.))
+  end
 
   # no Neumann BC on the first block and two on the third
   mktempdir() do dir

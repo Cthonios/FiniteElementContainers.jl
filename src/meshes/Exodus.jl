@@ -85,10 +85,13 @@ function sidesets(mesh::FileMesh{<:ExodusDatabase, ExodusMesh})
   sides = Dict{String, Vector{Int}}()
   side_nodes = Dict{String, Matrix{Int}}()
 
+  # exodus stores element numbers but the mesh refers to elements by id
+  el_ids = element_ids(mesh)
+
   blocks = nothing
   for (id, name, sset) in zip(ids, names, ssets)
     perm = sortperm(sset.elements)
-    elems[name] = convert(Vector{Int}, sset.elements[perm])
+    elems[name] = el_ids[sset.elements[perm]]
     sides[name] = convert(Vector{Int}, sset.sides[perm])
 
     if length(sset.sides) == 0
