@@ -328,39 +328,6 @@ This provides a convenient mechanism for generating higher-order discretizations
 
 ---
 
-# Rigid Body Modes
-
-The mesh infrastructure can automatically compute rigid body modes.
-
-```julia
-R = rigid_body_modes(mesh)
-```
-
-For two-dimensional meshes this returns
-
-* x translation
-* y translation
-* rotation
-
-while three-dimensional meshes return
-
-* Tx
-* Ty
-* Tz
-* Rx
-* Ry
-* Rz
-
-These modes are useful for
-
-* nullspace construction,
-* multigrid methods,
-* constrained optimization,
-* singular stiffness matrices,
-* elasticity verification tests.
-
----
-
 # Writing Meshes
 
 Meshes may be written back to disk using

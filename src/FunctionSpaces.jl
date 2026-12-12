@@ -344,6 +344,25 @@ function block_quadrature_sizes(fspace::FunctionSpace)
   return sizes
 end
 
+"""
+$(TYPEDSIGNATURES)
+Average of the nodal coordinates. This is not the center of volume unless the
+nodes are evenly distributed.
+"""
+centroid(fspace::FunctionSpace) = _centroid(fspace.coords)
+
+"""
+$(TYPEDSIGNATURES)
+Centroid in the current configuration, i.e. with the nodes displaced by `U`.
+`U` has to be on the same backend as `fspace`.
+"""
+centroid(fspace::FunctionSpace, U::H1Field) = _centroid(_current_coordinates(fspace, U))
+
+function _centroid(coords::H1Field{RT, RV, ND}) where {RT, RV, ND}
+  total = sum(reshape(coords.data, ND, :); dims = 2)
+  return SVector{ND, RT}(Array(total)) / size(coords, 2)
+end
+
 function connectivity(fspace::FunctionSpace)
   return fspace.elem_conns
 end
@@ -352,8 +371,22 @@ function connectivity(fspace::FunctionSpace, b::Int)
   return connectivity(fspace.elem_conns, b)
 end
 
+function connectivity(fspace::FunctionSpace, e::Int, b::Int)
+  return connectivity(fspace.elem_conns, e, b)
+end
+
 function coordinates(fspace::FunctionSpace)
   return fspace.coords
+end
+
+function _current_coordinates(fspace::FunctionSpace, U::H1Field)
+  if size(U) != size(fspace.coords)
+    throw(DimensionMismatch(
+      "displacement field has size $(size(U)) but the coordinates have size $(size(fspace.coords))"
+    ))
+  end
+  x = fspace.coords.data .+ U.data
+  return H1Field{eltype(x), typeof(x), size(U, 1)}(x)
 end
 
 function get_elements_by_color(fspace::FunctionSpace, block::Integer, color::Integer)
@@ -392,6 +425,63 @@ function num_entities_per_element(fspace::FunctionSpace, b::Int)
   end
 end
 
-function connectivity(fspace::FunctionSpace, e::Int, b::Int)
-  return connectivity(fspace.elem_conns, e, b)
+"""
+$(TYPEDSIGNATURES)
+Rigid body modes of a displacement field with one component per dimension, with
+rotations about [`centroid`](@ref). Each row is a mode and each column a dof,
+numbered node by node. The rows are
+
+- 1D: Tx
+- 2D: Tx, Ty, Rz
+- 3D: Tx, Ty, Tz, Rx, Ry, Rz
+
+The result is a dense matrix on the backend of `fspace`.
+"""
+rigid_body_modes(fspace::FunctionSpace) = _rigid_body_modes(fspace.coords)
+
+"""
+$(TYPEDSIGNATURES)
+Rigid body modes in the current configuration, i.e. with the nodes displaced by `U`.
+`U` has to be on the same backend as `fspace`.
+"""
+function rigid_body_modes(fspace::FunctionSpace, U::H1Field)
+  return _rigid_body_modes(_current_coordinates(fspace, U))
+end
+
+function _rigid_body_modes(coords::H1Field{RT, RV, ND}) where {RT, RV, ND}
+  xc = _centroid(coords)
+  n_modes = ND * (ND + 1) ÷ 2
+  modes = KA.zeros(KA.get_backend(coords), RT, n_modes, length(coords))
+  fec_foraxes(coords, 2) do n
+    dx = SVector{ND, RT}(ntuple(d -> coords[d, n], Val(ND))) - xc
+    offset = ND * (n - 1)
+    for d in 1:ND
+      modes[d, offset + d] = one(RT)
+    end
+    _rotation_modes!(modes, offset, dx)
+  end
+  return modes
+end
+
+# the displacement due to a unit angular velocity ω is ω × dx
+_rotation_modes!(modes, offset, ::SVector{1}) = nothing
+
+function _rotation_modes!(modes, offset, dx::SVector{2})
+  # ω_z
+  modes[3, offset + 1] = -dx[2]
+  modes[3, offset + 2] = dx[1]
+  return nothing
+end
+
+function _rotation_modes!(modes, offset, dx::SVector{3})
+  # ω_x
+  modes[4, offset + 2] = -dx[3]
+  modes[4, offset + 3] = dx[2]
+  # ω_y
+  modes[5, offset + 1] = dx[3]
+  modes[5, offset + 3] = -dx[1]
+  # ω_z
+  modes[6, offset + 1] = -dx[2]
+  modes[6, offset + 2] = dx[1]
+  return nothing
 end

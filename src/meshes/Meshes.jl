@@ -136,64 +136,6 @@ mesh_type(::FileMesh{MeshObj, MeshType}) where {MeshObj, MeshType} = MeshType
 # interface to define for FileMesh
 function finalize end
 
-function centroid(mesh::AbstractMesh)
-  ND = size(mesh.nodal_coords, 1)
-  xc = zero(SVector{ND, Float64})
-  for n in axes(mesh.nodal_coords, 2)
-    xc = xc + SVector{ND, Float64}(@views mesh.nodal_coords[:, n])
-  end
-  return xc / size(mesh.nodal_coords, 2)
-end
-
-function rigid_body_modes(mesh::AbstractMesh)
-  xc = centroid(mesh)
-  ND, NN = length(xc), size(mesh.nodal_coords, 2)
-  if ND == 2
-    modes = zeros(3, ND * NN)
-    for (n, x) in enumerate(eachcol(mesh.nodal_coords))
-      i = 2 * (n - 1)
-      
-      # translation modes
-      modes[1, i + 1] = 1. # Tx
-      modes[2, i + 2] = 1. # Ty
-
-      # rotation
-      # ω_z
-      modes[3, i + 1] = -(x[2] - xc[2])
-      modes[3, i + 2] = (x[1] - xc[1])
-    end
-  elseif ND == 3
-    modes = zeros(6, ND * NN)
-    for (n, x) in enumerate(eachcol(mesh.nodal_coords))
-      i = 3 * (n - 1)
-      dx = x - xc
-
-      # translation modes
-      modes[1, i + 1] = 1. # Tx
-      modes[2, i + 2] = 1. # Ty
-      modes[3, i + 3] = 1. # Tz
-
-      # rotations
-
-      # ω_x
-      modes[4, i + 2] = -dx[3]
-      modes[4, i + 3] = dx[2]
-
-      # ω_y
-      modes[5, i + 1] = dx[3]
-      modes[5, i + 3] = -dx[1]
-
-      # ω_z
-      modes[6, i + 1] = -dx[2]
-      modes[6, i + 2] = dx[1]
-    end
-  else
-    modes = ones(ND, 1) # Tx
-  end
-
-  return modes
-end
-
 """
 $(TYPEDSIGNATURES)
 Write `mesh` to the exodus file `file_name`, overwriting it if it exists. This
