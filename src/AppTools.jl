@@ -302,7 +302,7 @@ struct FunctionSettings{N, T <: Number}
         scalar_functions = Dict{String, SFunc{T}}()
         vector_functions = Dict{String, VFunc{N, T}}()
         if haskey(parser, "functions")
-            func_settings = parser["functions"]::Dict{String, Any}
+            func_settings = InputFileParser.get_nested_block(parser, "functions")
             for (k, v) in pairs(func_settings)
                 name = k::String
                 temp = v::Dict{String, Any}
@@ -359,31 +359,31 @@ struct BCSettings{N, T <: Number}
         point_source_bcs = PointSourceBC{SFunc{T}}[]
         rbcs = RobinBC{VFunc{N, T}}[]
         srcs = Source{VFunc{N, T}}[]
+
         if haskey(bc_settings, "dirichlet")
-            dbc_settings = bc_settings["dirichlet"]::Vector{Any}
+            dbc_settings = InputFileParser.get_dict_array(parser, bc_settings, "dirichlet")
             for bc in dbc_settings
                 # has_key_check(log_file, bc, "function", "key \"function\" not found for DirichletBC")
                 # has_key_check(log_file, bc, "variable", "key \"variable\" not found for DirichletBC")
-                temp = bc::Dict{String, Any}
-                func = temp["function"]::String
+                func = bc["function"]::String
                 func = functions.scalar_expr_funcs[func]
-                vars = InputFileParser.get_string_array(temp, "variables", parser.input_style)
-                if haskey(temp, "blocks")
-                    blocks = InputFileParser.get_string_array(temp, "blocks", parser.input_style)
+                vars = InputFileParser.get_string_array(bc, "variables", parser.input_style)
+                if haskey(bc, "blocks")
+                    blocks = InputFileParser.get_string_array(bc, "blocks", parser.input_style)
                     for block in blocks
                         for var in vars
                             push!(dbcs, DirichletBC(var, func; block_name = block))
                         end
                     end
-                elseif haskey(temp, "node sets")
-                    node_sets = InputFileParser.get_string_array(temp, "node sets", parser.input_style)
+                elseif haskey(bc, "node sets")
+                    node_sets = InputFileParser.get_string_array(bc, "node sets", parser.input_style)
                     for node_set in node_sets
                         for var in vars
                             push!(dbcs, DirichletBC(var, func; nodeset_name = node_set))
                         end
                     end
-                elseif haskey(temp, "side sets")
-                    side_sets = InputFileParser.get_string_array(temp, "side sets", parser.input_style)
+                elseif haskey(bc, "side sets")
+                    side_sets = InputFileParser.get_string_array(bc, "side sets", parser.input_style)
                     for side_set in side_sets
                         for var in vars
                             push!(dbcs, DirichletBC(var, func; sideset_name = side_set))
@@ -396,13 +396,12 @@ struct BCSettings{N, T <: Number}
         end
     
         if haskey(bc_settings, "neumann")
-            nbc_settings = bc_settings["neumann"]::Vector{Any}
+            nbc_settings = InputFileParser.get_dict_array(parser, "neumann")
             for bc in nbc_settings
-                temp = bc::Dict{String, Any}
-                func = temp["function"]::String
+                func = bc["function"]::String
                 func = functions.vector_expr_funcs[func]
-                sidesets = temp["side sets"]::Vector{String}
-                vars = temp["variables"]::Vector{String}
+                sidesets = bc["side sets"]::Vector{String}
+                vars = bc["variables"]::Vector{String}
                 for side_set in sidesets
                     for var in vars
                         push!(nbcs, NeumannBC(var, func, side_set))
@@ -422,7 +421,8 @@ struct BCSettings{N, T <: Number}
         end
 
         if haskey(bc_settings, "robin")
-            rbc_settings = bc_settings["robin"]::Vector{Any}
+            # rbc_settings = bc_settings["robin"]::Vector{Any}
+            rbc_settings = InputFileParser.get_dict_array(parser, "robin")
             for bc in rbc_settings
                 temp = bc::Dict{String, Any}
                 func = temp["function"]::String
@@ -438,14 +438,13 @@ struct BCSettings{N, T <: Number}
         end
     
         if haskey(bc_settings, "source")
-            src_settings = bc_settings["source"]::Vector{Any}
+            src_settings = InputFileParser.get_dict_array(parser, bc_settings, "source")
             for src in src_settings
-                temp = src::Dict{String, Any}
-                blocks = InputFileParser.get_string_array(temp, "blocks", parser.input_style)
-                func = temp["function"]::String
+                blocks = InputFileParser.get_string_array(src, "blocks", parser.input_style)
+                func = src["function"]::String
                 func = functions.vector_expr_funcs[func]
-                sidesets = InputFileParser.get_string_array(temp, "blocks", parser.input_style)
-                vars = InputFileParser.get_string_array(temp, "variables", parser.input_style)
+                sidesets = InputFileParser.get_string_array(src, "blocks", parser.input_style)
+                vars = InputFileParser.get_string_array(src, "variables", parser.input_style)
                 for block in blocks
                     for var in vars
                         push!(srcs, Source(var, func, block))
@@ -465,28 +464,27 @@ struct ICSettings{T <: Number}
         print_banner(log_file, "Initial conditions")
         ics = InitialCondition{SFunc{Float64}}[]
         if haskey(parser, "initial conditions")
-            ic_settings = parser["initial conditions"]::Vector{Any}
+            ic_settings = InputFileParser.get_dict_array(parser, "initial conditions")
             for ic in ic_settings
-                temp = ic::Dict{String, Any}
-                func = temp["function"]::String
+                func = ic["function"]::String
                 func = functions.scalar_expr_funcs[func]
-                vars = InputFileParser.get_string_array(temp, "variables", parser.input_style)
-                if haskey(temp, "blocks")
-                    blocks = InputFileParser.get_string_array(temp, "blocks", parser.input_style)
+                vars = InputFileParser.get_string_array(ic, "variables", parser.input_style)
+                if haskey(ic, "blocks")
+                    blocks = InputFileParser.get_string_array(ic, "blocks", parser.input_style)
                     for block in blocks
                         for var in vars
                             push!(ics, InitialCondition(var, func; block_name = block))
                         end
                     end
-                elseif haskey(temp, "node sets")
-                    nodesets = InputFileParser.get_string_array(temp, "node sets", parser.input_file)
+                elseif haskey(ic, "node sets")
+                    nodesets = InputFileParser.get_string_array(ic, "node sets", parser.input_file)
                     for nodeset in nodesets
                         for var in vars
                             push!(ics, InitialCondition(var, func; nodeset_name = nodeset))
                         end
                     end
-                elseif haskey(temp, "side sets")
-                    sidesets = InputFileParser.get_string_array(temp, "side sets", parser.input_style)
+                elseif haskey(ic, "side sets")
+                    sidesets = InputFileParser.get_string_array(ic, "side sets", parser.input_style)
                     for sideset in sidesets
                         for var in vars
                             push!(ics, InitialCondition(var, func; sideset_name = sideset))

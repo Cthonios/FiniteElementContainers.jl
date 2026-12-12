@@ -293,7 +293,7 @@ include("Enzyme.jl")
 include("Utils.jl")
 
 # extras
-include("parser/InputFileParser.jl")
+include("InputFileParser.jl")
 
 include("AppTools.jl")
 
