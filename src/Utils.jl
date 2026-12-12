@@ -78,9 +78,9 @@ end
 # one method name at the cost of a branch on CPU runs.
 # no such branch in the GPU code path
 function _fec_forindices(
-    ::KA.CPU, f, indices,
+    ::KA.CPU, f::F, indices,
     block_size::Int, max_tasks::Int, min_elems::Int
-)
+) where F
     if max_tasks == 1
         _forindices_serial(f, indices)
     else
@@ -101,14 +101,14 @@ function _fec_forindices(
 end
 
 function fec_foreach(
-    f, itr,
+    f::F, itr,
     backend::KA.Backend = KA.get_backend(itr);
     # CPU settings
     max_tasks = Threads.nthreads(),
     min_elems = 1,
     # GPU settingss
     block_size = 256,
-)
+) where F
     _fec_forindices(backend, f, eachindex(itr), block_size, max_tasks, min_elems)
 end
 
