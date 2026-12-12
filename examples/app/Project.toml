@@ -1,12 +1,18 @@
 name = "MyApp"
 
 [deps]
+Bzip2_jll = "6e34b625-4abd-537c-b88f-471c36dfa7a0"
 Exodus = "f57ae99e-f805-4780-bdca-96e224be1e5a"
 FiniteElementContainers = "d08262e4-672f-4e7f-a976-f2cea5767631"
 Krylov = "ba0b0d4f-ebba-5204-a429-3ac8c609bfb7"
+Libiconv_jll = "94ce4f54-9a6c-5748-9c1c-f9c7231a4531"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
 TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
+YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 
 [sources]
+Bzip2_jll = {rev = "Bzip2-v1.0.9+0", url = "https://github.com/JuliaBinaryWrappers/Bzip2_jll.jl.git"}
 FiniteElementContainers = {path = "../.."}
+Libiconv_jll = {rev = "Libiconv-v1.18.0+0", url = "https://github.com/JuliaBinaryWrappers/Libiconv_jll.jl.git"}
+YAML = {rev = "master", url = "https://github.com/cmhamel/YAML.jl"}

@@ -61,7 +61,7 @@ function _color_block!(node_masks::Vector{UInt64}, conn::AbstractMatrix{IT}) whe
     # lowest unset bit; ~used has a 1 where a color is free
     free = ~used
     if free == 0
-      error("Mesh coloring needs more than $(_MAX_COLORS) colors. " *
+      error("Mesh coloring needs more than colors that available. " *
             "Increase mask width in NodalColoring.jl (e.g. use a tuple of UInt64 words).")
     end
     c = trailing_zeros(free) + 1

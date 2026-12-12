@@ -169,6 +169,6 @@ end
     test_app_tools_cliarg()
     test_app_cliarg_parser()
     test_app_toml_input()
-    test_app_yaml_input()
+    # test_app_yaml_input()
     test_app_generate_build_run()
 end

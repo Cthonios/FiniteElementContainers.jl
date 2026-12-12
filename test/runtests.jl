@@ -23,6 +23,7 @@ using SparseMatricesCSR
 using StaticArrays
 using Tensors
 using Test
+using YAML
 
 # unit tests on by default
 push!(ARGS, "--unit-tests")
