@@ -1,16 +1,19 @@
 function _laplace_neumann_helper(mesh_file)
-    gold_file = Base.source_dir() * "/laplace.gold"
     mesh = UnstructuredMesh(mesh_file)
     V = FunctionSpace(mesh, H1Field, Lagrange) 
     physics = Laplace()
     props = create_properties(physics)
     u = ScalarFunction(V, "u")
-    return gold_file, mesh, physics, props, u
+    return mesh, physics, props, u
 end
 
-function test_laplace_neumann(gold_file, output_file, mesh, physics, props, u)
+# u = sin(πx) sin(πy) satisfies -Δu = 2π² u with u = 0 on the top (sset_1) and
+# left (sset_2). NeumannBC prescribes -∇u ⋅ n on the bottom (sset_3) and right (sset_4)
+function test_laplace_neumann(mesh, physics, props, u)
     bc_func(_, _) = 0.
-    bc_func_neumann(_, _) = SVector{1, Float64}(1.)
+    u_exact(X) = sin(π * X[1]) * sin(π * X[2])
+    bc_func_bottom(X, _) = SVector{1, Float64}(π * sin(π * X[1]))
+    bc_func_right(X, _) = SVector{1, Float64}(π * sin(π * X[2]))
     f_lapace(X, _) = SVector{1, Float64}(2. * π^2 * sin(π * X[1]) * sin(π * X[2]))
     lsolver = x -> IterativeLinearSolver(x, :cg)
     nlsolver = NewtonSolver
@@ -30,8 +33,8 @@ function test_laplace_neumann(gold_file, output_file, mesh, physics, props, u)
             ]
 
             nbcs = NeumannBC[
-                NeumannBC("u", bc_func_neumann, "sset_3"),
-                NeumannBC("u", bc_func_neumann, "sset_4")
+                NeumannBC("u", bc_func_bottom, "sset_3"),
+                NeumannBC("u", bc_func_right, "sset_4")
             ]
 
             sources = Source[
@@ -61,27 +64,14 @@ function test_laplace_neumann(gold_file, output_file, mesh, physics, props, u)
                 p = p |> cpu
             end
 
-            # TODO make a neumann gold file
-            # U = p.field
-
-            # pp = PostProcessor(mesh, output_file, u)
-            # write_times(pp, 1, 0.0)
-            # write_field(pp, 1, ("u",), U)
-            # close(pp)
-
-            # if !Sys.iswindows()
-            #   @test exodiff(output_file, gold_file)
-            # end
-            # rm(output_file; force=true)
-            #   display(solver.timer)
+            X = mesh.nodal_coords
+            errors = map(n -> p.field[1, n] - u_exact(view(X, :, n)), axes(X, 2))
+            @test maximum(abs, errors) < 2e-4
         end
     end
 end
 
 @testset "Regression Test - laplace neumann" begin
-    gold_file, mesh, physics, props, u = _laplace_neumann_helper("mesh/square_quad_mesh.g")
-    mktempdir() do dir
-        output_file = joinpath(dir, "laplace.e")
-        test_laplace_neumann(gold_file, output_file, mesh, physics, props, u)
-    end
+    mesh, physics, props, u = _laplace_neumann_helper("mesh/square_quad_mesh.g")
+    test_laplace_neumann(mesh, physics, props, u)
 end

@@ -119,7 +119,6 @@ function Adapt.adapt_structure(to, bcs::FEC.NeumannBCs)
     bc_caches = FEC.NeumannBCContainer{Int, typeof(temp_int), typeof(temp_vals)}[]
   end
   return FEC.NeumannBCs(
-    bcs.block_id_to_bc,
     bc_caches,
     bcs.bc_funcs,
     bcs.block_ids,
@@ -209,7 +208,6 @@ function Adapt.adapt_structure(to, bcs::FEC.RobinBCs)
     bc_caches = FEC.RobinBCContainer{Int, typeof(temp_int), typeof(temp_vals), typeof(temp_dvals)}[]
   end
   return FEC.RobinBCs(
-    bcs.block_id_to_bc,
     bc_caches,
     bcs.bc_funcs,
     bcs.block_ids,
@@ -234,7 +232,6 @@ function Adapt.adapt(to, sources::FEC.Sources{SourceFuncs, RM}) where {SourceFun
   end
 
   return FEC.Sources{SourceFuncs, FEC._vals_type(caches)}(
-    sources.block_id_to_source,
     sources.source_block_ids,
     sources.source_block_names,
     caches,

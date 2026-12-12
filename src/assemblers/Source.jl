@@ -27,18 +27,12 @@ function assemble_vector_source!(storage, pattern, dof, Uu, p)
   sources = p.sources
   conns = fspace.elem_conns
   for color in 1:num_colors(fspace)
-    foreach_block(color, fspace) do block_elem_ids, ref_fe, b
-      block_id = sources.block_id_to_source[b]
-      if block_id == -1
-        # do nothing
-      else
-        cache = sources.source_caches[block_id]
-        _assemble_block_vector_source!(
-          storage,
-          block_id, block_elem_ids, conns.data, block_offset(conns, block_id),
-          ref_fe, X, U, cache.vals
-        )
-      end
+    _foreach_source(sources, fspace) do ref_fe, b, cache, _
+      _assemble_block_vector_source!(
+        storage,
+        b, get_elements_by_color(fspace, b, color), conns.data, block_offset(conns, b),
+        ref_fe, X, U, cache.vals
+      )
     end
   end
   return nothing

@@ -23,7 +23,7 @@ end
 $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
-Internal implementation of dirichlet BCs
+Internal implementation of Neumann BCs
 """
 struct NeumannBCContainer{
   IT <: Integer,
@@ -40,7 +40,7 @@ struct NeumannBCContainer{
   end
 
   function NeumannBCContainer{IT, IV, RM}() where {IT, IV, RM}
-    new{IT, IV, RM}(Connectivity{IT, IV}(), IV(undef, 0), IV(undef, 0), RM(undef, 0))
+    new{IT, IV, RM}(Connectivity{IT, IV}(), IV(undef, 0), IV(undef, 0), RM(undef, 0, 0))
   end
 end
 
@@ -75,7 +75,6 @@ struct NeumannBCs{
   IV      <: AbstractVector{IT},
   RM      <: AbstractMatrix{<:SVector},
 } <: AbstractBCs{BCFuncs}
-  block_id_to_bc::NTuple{MAX_BLOCKS, IT}
   bc_caches::Vector{NeumannBCContainer{IT, IV, RM}}
   bc_funcs::BCFuncs
   block_ids::Vector{IT}
@@ -85,7 +84,6 @@ struct NeumannBCs{
     temp = NeumannBCs{Function}(mesh, dof, neumann_bcs)
     funcs = map(x -> NeumannBCFunction(x.func), neumann_bcs)
     return NeumannBCs(
-      temp.block_id_to_bc,
       temp.bc_caches,
       funcs,
       temp.block_ids,
@@ -97,8 +95,7 @@ struct NeumannBCs{
     ND = size(dof, 1)
     bc_caches = NeumannBCContainer{Int, Vector{Int}, Matrix{SVector{ND, Float64}}}[]
     if length(neumann_bcs) == 0
-      block_id_to_bc = ntuple(i -> -1, Val(MAX_BLOCKS))
-      return NeumannBCs(block_id_to_bc, bc_caches, NeumannBCFunction{F}[], Int[], String[])
+      return NeumannBCs(bc_caches, NeumannBCFunction{F}[], Int[], String[])
     end
 
     bc_funcs = map(bc -> NeumannBCFunction{F}(bc.func), neumann_bcs)
@@ -110,33 +107,19 @@ struct NeumannBCs{
       push!(block_ids, block_id)
       push!(block_names, block_name)
     end
-    block_id_to_bc = ntuple(
-      i -> i <= length(block_ids) ? 
-      block_ids[i] : 
-      -1,
-      Val(MAX_BLOCKS)
-    )
-    return NeumannBCs(block_id_to_bc, bc_caches, bc_funcs, block_ids, block_names)
+    return NeumannBCs(bc_caches, bc_funcs, block_ids, block_names)
   end
 
-  function NeumannBCs(block_id_to_bc, bc_caches, bc_funcs, block_ids, block_names)
+  function NeumannBCs(bc_caches, bc_funcs, block_ids, block_names)
     new{typeof(bc_funcs), eltype(block_ids), _indices_type(bc_caches), _vals_type(bc_caches)}(
-      block_id_to_bc, bc_caches, bc_funcs, block_ids, block_names
+      bc_caches, bc_funcs, block_ids, block_names
     )
   end
 end
 
 function update_bc_values!(bcs::NeumannBCs, assembler, X, t)
-  fspace = function_space(assembler.dof)
-  foreach_block(fspace) do ref_fe, b
-    block_id = bcs.block_id_to_bc[b]
-    if block_id == -1
-      # do nothing
-    else
-      cache = bcs.bc_caches[block_id]
-      func = bcs.bc_funcs[block_id]
-      _update_bc_values!(cache.vals, func, ref_fe, cache.element_conns.data, cache.sides, X, t)
-    end
+  _foreach_weakly_enforced_bc(bcs, function_space(assembler.dof)) do ref_fe, _, cache, func
+    _update_bc_values!(cache.vals, func, ref_fe, cache.element_conns.data, cache.sides, X, t)
   end
   return nothing
 end
