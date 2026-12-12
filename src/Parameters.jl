@@ -342,6 +342,10 @@ struct TypeStableParameters{
   end
 end
 
+# TypeStableParameters does not hold Robin BCs
+assemble_vector_robin_bc!(assembler, Uu, ::TypeStableParameters) = nothing
+assemble_matrix_robin_bc!(assembler, Uu, ::TypeStableParameters) = nothing
+
 function create_parameters(
   mesh, assembler, physics, props;
   ics                  = InitialCondition[],

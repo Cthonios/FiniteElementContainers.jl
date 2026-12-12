@@ -232,6 +232,22 @@ function update_bc_values! end
 
 Base.length(bcs::AbstractBCs) = length(bcs.bc_funcs)
 
+# a block can have any number of entries, e.g. one BC per side set
+function _foreach_block_entry(f, fspace, block_ids, caches, funcs)
+  foreach_block(fspace) do ref_fe, b
+    for (n, block_id) in enumerate(block_ids)
+      if block_id == b
+        f(ref_fe, b, caches[n], funcs[n])
+      end
+    end
+  end
+  return nothing
+end
+
+function _foreach_weakly_enforced_bc(f, bcs::AbstractBCs, fspace)
+  return _foreach_block_entry(f, fspace, bcs.block_ids, bcs.bc_caches, bcs.bc_funcs)
+end
+
 include("DirichletBC.jl")
 include("NeumannBC.jl")
 include("PeriodicBC.jl")
@@ -267,7 +283,7 @@ function _setup_weakly_enforced_bc_container(mesh, dof, bcs, type)
     end
 
     for block in blocks
-      block_name = mesh.element_block_names_map[block]
+      block_name = block_names(mesh)[block]
       block_id = findfirst(x -> x == block_name, block_names(mesh))
       push!(block_ids, block_id)
       push!(bc_block_names, block_name)

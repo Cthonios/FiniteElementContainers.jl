@@ -27,9 +27,13 @@
 # is visible as a size, not just as a name.
 
 # A 6 x 1 strip of QUAD4s over [0,6] x [0,1], split into three blocks holding
-# 1, 2 and 3 elements respectively.
+# 1, 2 and 3 elements respectively.  The exodus block ids are deliberately not
+# the block indices.  There are side sets on the last two blocks only, of one
+# unit length side each: (name, element, side).
 const BLOCK_NAMES = ["b1", "b2", "b3"]
+const BLOCK_IDS = Int32[10, 20, 30]
 const BLOCK_SIZES = [1, 2, 3]
+const BLOCK_SIDE_SETS = [("b3_right", 6, 2), ("b2_bottom", 2, 1), ("b3_top", 5, 3)]
 
 function write_three_block_mesh(path)
   nx, ny = 6, 1
@@ -44,17 +48,24 @@ function write_three_block_mesh(path)
   isfile(path) && rm(path)
   init = Initialization(
     Int32(2), Int32(size(coords, 2)), Int32(nx),
-    Int32(length(BLOCK_NAMES)), Int32(0), Int32(0)
+    Int32(length(BLOCK_NAMES)), Int32(0), Int32(length(BLOCK_SIDE_SETS))
   )
   exo = ExodusDatabase{Int32, Int32, Int32, Float64}(path, "w", init)
   write_coordinates(exo, coords)
 
   first_elem = 1
-  for (b, (name, n)) in enumerate(zip(BLOCK_NAMES, BLOCK_SIZES))
+  for (id, name, n) in zip(BLOCK_IDS, BLOCK_NAMES, BLOCK_SIZES)
     conn = reduce(hcat, [quad(i) for i in first_elem:(first_elem + n - 1)])
-    write_block(exo, Block(Int32(b), size(conn, 2), 4, "QUAD4", conn))
-    write_name(exo, Block(exo, b), name)
+    write_block(exo, Block(id, size(conn, 2), 4, "QUAD4", conn))
+    write_name(exo, Block(exo, id), name)
     first_elem += n
+  end
+
+  for (id, (name, elem, side)) in enumerate(BLOCK_SIDE_SETS)
+    nodes = quad(elem)[[side, side + 1]]
+    sset = SideSet(Int32(id), Int32[elem], Int32[side], Int32[2], nodes)
+    write_set(exo, sset)
+    write_name(exo, sset, name)
   end
   close(exo)
   return path

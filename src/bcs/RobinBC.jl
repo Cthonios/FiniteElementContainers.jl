@@ -2,7 +2,16 @@
 $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
-User facing API to define a ```RobinBC````.
+User facing API to define a ```RobinBC```.
+
+```func(x, t, u)``` returns an ```SVector``` with one entry per field
+and follows the same sign convention as ```NeumannBC```, i.e. the term
+```∫ v ⋅ func(x, t, u) dA``` is added to the residual. For a Poisson problem
+this enforces ```-∇u ⋅ n = func(x, t, u)```, so the classical condition
+```∇u ⋅ n + α u = g``` is ```func(x, t, u) = α * u - g(x, t)```.
+
+```func``` is differentiated with respect to ```u``` with ForwardDiff, so its
+return type must not be hard coded to e.g. ```SVector{1, Float64}```.
 """
 struct RobinBC{F} <: AbstractBC{F}
   func::F
@@ -23,7 +32,7 @@ end
 $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
-Internal implementation of dirichlet BCs
+Internal implementation of Robin BCs
 """
 struct RobinBCContainer{
   IT  <: Integer,
@@ -82,7 +91,6 @@ struct RobinBCs{
   RM       <: AbstractMatrix{<:SVector},
   dRM      <: AbstractMatrix{<:SMatrix}  
 } <: AbstractBCs{BCFuncs}
-  block_id_to_bc::NTuple{MAX_BLOCKS, IT}
   bc_caches::Vector{RobinBCContainer{IT, IV, RM, dRM}}
   bc_funcs::BCFuncs
   block_ids::Vector{Int}
@@ -93,34 +101,19 @@ function RobinBCs(mesh, dof::DofManager, robin_bcs::Vector{RobinBC})
   if length(robin_bcs) == 0
     ND = size(dof, 1)
     bc_caches = RobinBCContainer{Int, Vector{Int}, Matrix{SVector{ND, Float64}}, Matrix{SMatrix{ND, ND, Float64, ND * ND}}}[]
-    block_id_to_bc = ntuple(i -> -1, Val(MAX_BLOCKS))
-    return RobinBCs(block_id_to_bc, bc_caches, RobinBCFunction[], Int[], String[])
+    return RobinBCs(bc_caches, RobinBCFunction[], Int[], String[])
   end
 
   new_bcs, new_funcs, block_ids, block_names = _setup_weakly_enforced_bc_container(mesh, dof, robin_bcs, RobinBCContainer)
   # TODO fix this up eventually
   new_bcs = convert(Vector{typeof(new_bcs[1])}, new_bcs)
   new_funcs = RobinBCFunction.(new_funcs)
-  block_id_to_bc = ntuple(
-      i -> i <= length(block_ids) ? 
-      block_ids[i] : 
-      -1,
-      Val(MAX_BLOCKS)
-    )
-  return RobinBCs(block_id_to_bc, new_bcs, new_funcs, block_ids, block_names)
+  return RobinBCs(new_bcs, new_funcs, block_ids, block_names)
 end
 
 function update_bc_values!(bcs::RobinBCs, assembler, X, t, U)
-  fspace = function_space(assembler.dof)
-  foreach_block(fspace) do ref_fe, b
-    block_id = bcs.block_id_to_bc[b]
-    if block_id == -1
-      # do nothing
-    else
-      cache = bcs.bc_caches[block_id]
-      func = bcs.bc_funcs[block_id]
-      _update_bc_values!(cache.vals, cache.dvalsdu, func, ref_fe, cache.element_conns.data, cache.sides, X, t, U)
-    end
+  _foreach_weakly_enforced_bc(bcs, function_space(assembler.dof)) do ref_fe, _, cache, func
+    _update_bc_values!(cache.vals, cache.dvalsdu, func, ref_fe, cache.element_conns.data, cache.sides, X, t, U)
   end
   return nothing
 end

@@ -35,21 +35,21 @@ function StructuredMesh(element_type, mins, maxs, counts)
         end
     end
     element_type = uppercase(element_type)
-    if occursin(element_type, "HEX")
+    if element_type in ("HEX", "HEX8")
         element_type = "HEX8"
         num_dims = 3
         nodal_coords, element_conns, nodeset_nodes,
         sideset_elems, sideset_nodes, sideset_sides, sideset_side_nodes = 
             _hex8_structured_mesh_data(mins, maxs, counts)
-    elseif occursin(element_type, "QUAD")
+    elseif element_type in ("QUAD", "QUAD4")
         element_type = "QUAD4"
         num_dims = 2
         nodal_coords, element_conns, nodeset_nodes,
         sideset_elems, sideset_nodes, sideset_sides, sideset_side_nodes = 
             _quad4_structured_mesh_data(mins, maxs, counts)
-    elseif occursin(element_type, "TET")
+    elseif element_type in ("TET", "TET4")
         @assert false "Implement tet case"
-    elseif occursin(element_type, "TRI")
+    elseif element_type in ("TRI", "TRI3")
         element_type = "TRI3"
         num_dims = 2
         nodal_coords, element_conns, nodeset_nodes,
@@ -130,103 +130,38 @@ function _hex8_structured_mesh_data(mins, maxs, counts)
     return coords, conns, nodeset_nodes, _hex8_ssets(conns, N_x, N_y, N_z)...
 end
 
+# `elems` and `sides` hold the elements and the local side of each side set
+function _structured_ssets(element, conns, elems, sides)
+    side_dofs = ReferenceFiniteElements.boundary_dofs(element)
+    sideset_elems = Dict{String, Vector{Int}}()
+    sideset_nodes = Dict{String, Vector{Int}}()
+    sideset_sides = Dict{String, Vector{Int}}()
+    sideset_side_nodes = Dict{String, Matrix{Int}}()
+    for (name, side) in sides
+        sideset_elems[name] = vec(elems[name])
+        sideset_sides[name] = fill(side, length(elems[name]))
+        sideset_side_nodes[name] = conns[side_dofs[:, side], sideset_elems[name]]
+        sideset_nodes[name] = unique(sideset_side_nodes[name])
+    end
+    return sideset_elems, sideset_nodes, sideset_sides, sideset_side_nodes
+end
+
 function _hex8_ssets(conns, N_x, N_y, N_z)
     E_x = N_x - 1
     E_y = N_y - 1
     E_z = N_z - 1
     elem(i, j, k) = (i - 1) * E_y * E_z + (j - 1) * E_z + k
 
-    sideset_elems = Dict{String, Vector{Int}}(
-        "bottom" => Int[],
-        "right"  => Int[],
-        "front"  => Int[],
-        "top"    => Int[],
-        "left"   => Int[],
-        "back"   => Int[]
+    elems = Dict(
+        "bottom" => [elem(i, 1, k) for i in 1:E_x, k in 1:E_z],
+        "right"  => [elem(E_x, j, k) for j in 1:E_y, k in 1:E_z],
+        "front"  => [elem(i, j, E_z) for i in 1:E_x, j in 1:E_y],
+        "top"    => [elem(i, E_y, k) for i in 1:E_x, k in 1:E_z],
+        "left"   => [elem(1, j, k) for j in 1:E_y, k in 1:E_z],
+        "back"   => [elem(i, j, 1) for i in 1:E_x, j in 1:E_y]
     )
-    sideset_side_nodes = Dict{String, Matrix{Int}}(
-        "bottom" => Matrix{Int}(undef, 4, E_x),
-        "right"  => Matrix{Int}(undef, 4, E_y),
-        "front"  => Matrix{Int}(undef, 4, E_z),
-        "top"    => Matrix{Int}(undef, 4, E_x),
-        "left"   => Matrix{Int}(undef, 4, E_y),
-        "back"   => Matrix{Int}(undef, 4, E_z)
-    )
-    sideset_sides = Dict{String, Vector{Int}}(
-        "bottom" => Int[],
-        "right"  => Int[],
-        "front"  => Int[],
-        "top"    => Int[],
-        "left"   => Int[],
-        "back"   => Int[]
-    )
-
-    # bottom
-    j = 1
-    for k in 1:E_z, i in 1:E_x
-        e = elem(i, j, k)
-        n1, n2, n3, n4 = conns[1,e], conns[2,e], conns[3,e], conns[4,e]
-        push!(sideset_elems["bottom"], e)
-        push!(sideset_sides["bottom"], 5)
-        sideset_side_nodes["bottom"][:, i] .= [n1, n2, n3, n4]
-    end
-
-    # right
-    i = E_x
-    for k in 1:E_z, j in 1:E_y
-        e = elem(i, j, k)
-        n2, n3, n7, n6 = conns[2, e], conns[3, e], conns[7, e], conns[6, e]
-        push!(sideset_elems["right"], e)
-        push!(sideset_sides["right"], 2) 
-        sideset_side_nodes["right"][:, j] .= [n2, n3, n7, n6]   
-    end
-
-    # front
-    k = E_z
-    for j in 1:E_y, i in 1:E_x
-        e = elem(i, j, k)
-        n1, n2, n6, n5 = conns[1, e], conns[2, e], conns[6, e], conns[5, e]
-        push!(sideset_elems["front"], e)
-        push!(sideset_sides["front"], 1) 
-        sideset_side_nodes["front"][:, j] .= [n1, n2, n6, n5]   
-    end
-
-    # top
-    j = E_y
-    for k in 1:E_z, i in 1:E_x
-        e = elem(i, j, k)
-        n5, n6, n7, n8 = conns[5, e], conns[6, e], conns[7, e], conns[8, e]
-        push!(sideset_elems["top"], e)
-        push!(sideset_sides["top"], 6) 
-        sideset_side_nodes["top"][:, i] .= [n5, n6, n7, n8]
-    end
-
-    # left
-    i = 1
-    for j in 1:E_y
-        e = elem(i, j, k)
-        n4, n1, n5, n8 = conns[4, e], conns[1, e], conns[5, e], conns[8, e]
-        push!(sideset_elems["left"], e)
-        push!(sideset_sides["left"], 4)
-        sideset_side_nodes["left"][:, j] .= [n4, n1, n5, n8]
-    end
-
-    # back
-    k = 1
-    for j in 1:E_y, i in 1:E_x
-        e = elem(i, j, k)
-        n3, n4, n8, n7 = conns[3, e], conns[4, e], conns[8, e], conns[7, e]
-        push!(sideset_elems["back"], e)
-        push!(sideset_sides["back"], 3) 
-        sideset_side_nodes["back"][:, j] .= [n3, n4, n8, n7]   
-    end
-
-    sideset_nodes = Dict{String, Vector{Int}}()
-    for (k, v) in sideset_side_nodes
-        sideset_nodes[k] = unique(v)
-    end
-
-    return sideset_elems, sideset_nodes, sideset_sides, sideset_side_nodes
+    sides = Dict("bottom" => 1, "right" => 2, "top" => 3, "left" => 4, "back" => 5, "front" => 6)
+    return _structured_ssets(Hex{Lagrange, 1}(), conns, elems, sides)
 end
 
 function _quad4_structured_mesh_data(mins, maxs, counts)
@@ -259,71 +194,14 @@ function _quad4_ssets(conns, N_x, N_y)
     E_y = N_y - 1
     elem(i, j) = (i - 1) * E_y + j
 
-    sideset_elems = Dict{String, Vector{Int}}(
-        "bottom" => Int[],
-        "right"  => Int[],
-        "top"    => Int[],
-        "left"   => Int[]
+    elems = Dict(
+        "bottom" => [elem(i, 1) for i in 1:E_x],
+        "right"  => [elem(E_x, j) for j in 1:E_y],
+        "top"    => [elem(i, E_y) for i in 1:E_x],
+        "left"   => [elem(1, j) for j in 1:E_y]
     )
-    sideset_side_nodes = Dict{String, Matrix{Int}}(
-        "bottom" => Matrix{Int}(undef, 2, E_x),
-        "right"  => Matrix{Int}(undef, 2, E_y),
-        "top"    => Matrix{Int}(undef, 2, E_x),
-        "left"   => Matrix{Int}(undef, 2, E_y)
-    )
-    sideset_sides = Dict{String, Vector{Int}}(
-        "bottom" => Int[],
-        "right"  => Int[],
-        "top"    => Int[],
-        "left"   => Int[]
-    )
-
-    # bottom
-    j = 1
-    for i in 1:E_x
-        e = elem(i, j)
-        n1, n2 = conns[1, e], conns[2, e]
-        push!(sideset_elems["bottom"], e)
-        push!(sideset_sides["bottom"], 1)
-        sideset_side_nodes["bottom"][:, i] .= [n1, n2]
-    end
-
-    # right
-    i = E_x
-    for j in 1:E_y
-        e = elem(i, j)
-        n2, n3 = conns[2, e], conns[3, e]
-        push!(sideset_elems["right"], e)
-        push!(sideset_sides["right"], 2) 
-        sideset_side_nodes["right"][:, j] .= [n2, n3]   
-    end
-
-    # top
-    j = E_y
-    for i in 1:E_x
-        e = elem(i, j)
-        n3, n4 = conns[3, e], conns[4, e]
-        push!(sideset_elems["top"], e)
-        push!(sideset_sides["top"], 3) 
-        sideset_side_nodes["top"][:, i] .= [n3, n4]
-    end
-
-    # left
-    i = 1
-    for j in 1:E_y
-        e = elem(i, j)
-        n4, n1 = conns[4, e], conns[1, e]
-        push!(sideset_elems["left"], e)
-        push!(sideset_sides["left"], 4)
-        sideset_side_nodes["left"][:, j] .= [n4, n1]
-    end
-
-    sideset_nodes = Dict{String, Vector{Int}}()
-    for (k, v) in sideset_side_nodes
-        sideset_nodes[k] = unique(v)
-    end
-
-    return sideset_elems, sideset_nodes, sideset_sides, sideset_side_nodes
+    sides = Dict("bottom" => 1, "right" => 2, "top" => 3, "left" => 4)
+    return _structured_ssets(Quad{Lagrange, 1}(), conns, elems, sides)
 end
 
 function _tri3_structured_mesh_data(mins, maxs, counts)
@@ -351,83 +229,21 @@ function _tri3_structured_mesh_data(mins, maxs, counts)
     return coords, conns, nodeset_nodes, _tri3_ssets(conns, N_x, N_y)...
 end
 
-# TODO finish me
+# each quad is split into a lower right triangle followed by an upper left one
 function _tri3_ssets(conns, N_x, N_y)
     E_x = N_x - 1
     E_y = N_y - 1
-    quad(i, j) = (i - 1) * E_y + j
-    tri_a(q) = 2q - 1
-    tri_b(q) = 2q
+    upper(i, j) = 2 * ((i - 1) * E_y + j)
+    lower(i, j) = upper(i, j) - 1
 
-    sideset_elems = Dict{String, Vector{Int}}(
-        "bottom" => Int[],
-        "right"  => Int[],
-        "top"    => Int[],
-        "left"   => Int[]
+    elems = Dict(
+        "bottom" => [lower(i, 1) for i in 1:E_x],
+        "right"  => [lower(E_x, j) for j in 1:E_y],
+        "top"    => [upper(i, E_y) for i in 1:E_x],
+        "left"   => [upper(1, j) for j in 1:E_y]
     )
-    sideset_side_nodes = Dict{String, Matrix{Int}}(
-        "bottom" => Matrix{Int}(undef, 2, E_x),
-        "right"  => Matrix{Int}(undef, 2, E_y),
-        "top"    => Matrix{Int}(undef, 2, E_x),
-        "left"   => Matrix{Int}(undef, 2, E_y)
-    )
-    sideset_sides = Dict{String, Vector{Int}}(
-        "bottom" => Int[],
-        "right"  => Int[],
-        "top"    => Int[],
-        "left"   => Int[]
-    )
-
-        # bottom
-        j = 1
-        for i in 1:E_x
-            q = quad(i, j)
-            e = tri_a(q)
-            n1, n2 = conns[1, e], conns[2, e]
-            push!(sideset_elems["bottom"], e)
-            push!(sideset_sides["bottom"], 1)
-            sideset_side_nodes["bottom"][:, i] .= [n1, n2]
-        end
-    
-        # right
-        i = E_x
-        for j in 1:E_y
-            q = quad(i, j)
-            e = tri_a(q)
-            n2, n3 = conns[2, e], conns[3, e]
-            push!(sideset_elems["right"], e)
-            push!(sideset_sides["right"], 2) 
-            sideset_side_nodes["right"][:, j] .= [n2, n3]   
-        end
-    
-        # top
-        j = E_y
-        for i in 1:E_x
-            q = quad(i, j)
-            e = tri_b(q)
-            n3, n4 = conns[2, e], conns[3, e]
-            push!(sideset_elems["top"], e)
-            push!(sideset_sides["top"], 2) 
-            sideset_side_nodes["top"][:, i] .= [n3, n4]
-        end
-    
-        # left
-        i = 1
-        for j in 1:E_y
-            q = quad(i, j)
-            e = tri_b(q)
-            n4, n1 = conns[3, e], conns[1, e]
-            push!(sideset_elems["left"], e)
-            push!(sideset_sides["left"], 3)
-            sideset_side_nodes["left"][:, j] .= [n4, n1]
-        end
-
-    sideset_nodes = Dict{String, Vector{Int}}()
-    for (k, v) in sideset_side_nodes
-        sideset_nodes[k] = unique(v)
-    end 
-
-    return sideset_elems, sideset_nodes, sideset_sides, sideset_side_nodes
+    sides = Dict("bottom" => 1, "right" => 2, "top" => 2, "left" => 3)
+    return _structured_ssets(Tri{Lagrange, 1}(), conns, elems, sides)
 end
 
 function _three_dimensional_coords!(coords, mins, maxs, counts)
@@ -435,9 +251,9 @@ function _three_dimensional_coords!(coords, mins, maxs, counts)
     ys = LinRange(mins[2], maxs[2], counts[2])
     zs = LinRange(mins[3], maxs[3], counts[3])
     n = 1
-    for nz in 1:counts[1]
+    for nz in 1:counts[3]
         for ny in 1:counts[2]
-            for nx in 1:counts[3]
+            for nx in 1:counts[1]
                 coords[1, n] = xs[nx]
                 coords[2, n] = ys[ny]
                 coords[3, n] = zs[nz]
@@ -473,8 +289,8 @@ function _two_dimensional_coords!(coords, mins, maxs, counts)
     xs = LinRange(mins[1], maxs[1], counts[1])
     ys = LinRange(mins[2], maxs[2], counts[2])
     n = 1
-    for ny in 1:counts[1]
-        for nx in 1:counts[2]
+    for ny in 1:counts[2]
+        for nx in 1:counts[1]
             coords[1, n] = xs[nx]
             coords[2, n] = ys[ny]
             n = n + 1

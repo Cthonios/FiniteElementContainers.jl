@@ -75,75 +75,22 @@ struct Sources{
   SourceFuncs,
   RM           <: AbstractMatrix{<:SVector},
 } <: AbstractBCs{SourceFuncs}
-  block_id_to_source::NTuple{MAX_BLOCKS, Int}
   source_block_ids::Vector{Int} # note this is the id order in FEC not the id in exodus
   source_block_names::Vector{String}
   source_caches::Vector{SourceContainer{RM}}
   source_funcs::SourceFuncs
 
   function Sources{SourceFuncs, RM}(
-    block_id_to_source, source_block_ids, source_block_names, source_caches, source_funcs
+    source_block_ids, source_block_names, source_caches, source_funcs
   ) where {SourceFuncs, RM}
-    new{SourceFuncs, RM}(block_id_to_source, source_block_ids, source_block_names, source_caches, source_funcs)
+    new{SourceFuncs, RM}(source_block_ids, source_block_names, source_caches, source_funcs)
   end
 
-  # # TODO should we really allow for scalar funcs for this in the case of scalar variables?
-  # function Sources(mesh, dof::DofManager, sources::Vector{Source}, ::Type{RT} = Float64) where RT <: Number
-  #   ND = size(dof, 1)
-  #   caches = SourceContainer{Matrix{SVector{ND, RT}}}[]
-  #   funcs = SourceFunction[]
-  #   if length(sources) == 0
-  #     block_id_to_source = ntuple(i -> -1, Val(MAX_BLOCKS))
-  #     return Sources{typeof(funcs), Matrix{SVector{ND, RT}}}(
-  #       block_id_to_source, Int[], String[], SourceContainer{Matrix{SVector{ND, RT}}}[], funcs
-  #     )
-  #   end
-
-  #   fspace = function_space(dof)
-  #   ND = length(dof.var)
-  #   source_block_ids = Int[]
-  #   source_block_names = String[]
-  #   for source in sources
-  #     block_name = source.block_name
-  #     block_id = findfirst(x -> x == block_name, block_names(mesh))
-  #     push!(source_block_ids, block_id)
-  #     push!(source_block_names, block_name)
-  #     NQ, NE = block_quadrature_size(fspace, block_id)
-  #     # conns = Connectivity([conns_full])
-  #     # if ND == 1
-  #     #   vals = zeros(Float64, NQ, nelem)
-  #     # else
-  #     elements = fspace.elem_id_maps[block_id]
-  #     vals  = zeros(SVector{ND, Float64}, NQ, NE)
-  #     # REMOVE me
-  #     @assert length(elements) == size(vals, 2)
-  #     # end
-
-  #     # Detect constant: the is_constant flag is set by the caller (Carina)
-  #     # via the Source struct. For now, default to false (re-evaluate every step).
-  #     is_constant = false
-
-  #     push!(caches, SourceContainer(vals, is_constant, Ref(false)))
-  #     push!(funcs, SourceFunction(source.func))
-  #   end
-
-  #   block_id_to_source = ntuple(
-  #     i -> i <= length(source_block_ids) ? 
-  #     source_block_ids[i] : 
-  #     -1,
-  #     Val(MAX_BLOCKS)
-  #   )
-  #   # return Sources(source_block_ids, source_block_names, caches, funcs)
-  #   return Sources{typeof(funcs), Matrix{SVector{ND, RT}}}(
-  #     block_id_to_source, source_block_ids, source_block_names, caches, funcs
-  #   )
-  # end
   function Sources(mesh, dof::DofManager, sources::Vector{Source}, ::Type{RT} = Float64) where RT <: Number
     temp = Sources{Function}(mesh, dof, sources)
     # need to do below for typesafe funcs on GPU
     funcs = map(x -> SourceFunction(x.func), sources)
     return Sources{typeof(funcs), _vals_type(temp.source_caches)}(
-      temp.block_id_to_source,
       temp.source_block_ids,
       temp.source_block_names,
       temp.source_caches,
@@ -157,8 +104,7 @@ struct Sources{
     caches = SourceContainer{RM}[]
     funcs = SourceFunction{F}[]
     if length(sources) == 0
-      block_id_to_source = ntuple(i -> -1, Val(MAX_BLOCKS))
-      return Sources{typeof(funcs), RM}(block_id_to_source, Int[], String[], SourceContainer{RM}[], funcs)
+      return Sources{typeof(funcs), RM}(Int[], String[], SourceContainer{RM}[], funcs)
     end
 
     fspace = function_space(dof)
@@ -186,15 +132,9 @@ struct Sources{
       push!(funcs, SourceFunction{F}(source.func))
     end
 
-    block_id_to_source = ntuple(
-      i -> i <= length(source_block_ids) ? 
-      source_block_ids[i] : 
-      -1,
-      Val(MAX_BLOCKS)
-    )
     # return Sources(source_block_ids, source_block_names, caches, funcs)
     return Sources{typeof(funcs), RM}(
-      block_id_to_source, source_block_ids, source_block_names, caches, funcs
+      source_block_ids, source_block_names, caches, funcs
     )
   end
 end
@@ -209,23 +149,19 @@ function Base.show(io::IO, sources::Sources)
   end
 end
 
+function _foreach_source(f, sources::Sources, fspace)
+  return _foreach_block_entry(
+    f, fspace, sources.source_block_ids, sources.source_caches, sources.source_funcs
+  )
+end
+
 function update_source_values!(sources::Sources, assembler, X, t)
   fspace = function_space(assembler)
-  foreach_block(fspace) do ref_fe, b
-    block_id = sources.block_id_to_source[b]
-    if block_id == -1
-      # do nothing, can't use continue since we're in foreach_block
-    else
-      cache = sources.source_caches[block_id]
-      if cache.is_constant && cache.initialized[]
-        # do nothing
-      else
-        func = sources.source_funcs[block_id]
-        conns_data = fspace.elem_conns.data
-        coffset = block_offset(fspace.elem_conns, block_id)
-        _update_source_values!(cache.vals, func, ref_fe, conns_data, coffset, X, t)
-        cache.initialized[] = true
-      end
+  conns = fspace.elem_conns
+  _foreach_source(sources, fspace) do ref_fe, b, cache, func
+    if !(cache.is_constant && cache.initialized[])
+      _update_source_values!(cache.vals, func, ref_fe, conns.data, block_offset(conns, b), X, t)
+      cache.initialized[] = true
     end
   end
   return nothing

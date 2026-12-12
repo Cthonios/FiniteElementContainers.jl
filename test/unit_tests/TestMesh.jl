@@ -22,14 +22,6 @@ function test_structured_mesh()
   @test all(coords[1, mesh.nodeset_nodes["left"]] .≈ 0.)
   @test all(coords[3, mesh.nodeset_nodes["back"]] .≈ 0.)
 
-  # currently failing TODO fix this
-  # @test all(coords[2, mesh.sideset_nodes["bottom"]] .≈ 0.)
-  # @test all(coords[1, mesh.sideset_nodes["right"]] .≈ 1.)
-  # @test all(coords[3, mesh.sideset_nodes[:front]] .≈ 1.)
-  # @test all(coords[2, mesh.sideset_nodes["top"]] .≈ 1.)
-  # @test all(coords[1, mesh.sideset_nodes["left"]] .≈ 0.)
-  # @test all(coords[3, mesh.sideset_nodes["right"]] .≈ 0.)
-
   # Quad4 test
   mesh = StructuredMesh("quad", (0., 0.), (1., 1.), (3, 3))
   coords = mesh.nodal_coords
@@ -74,6 +66,51 @@ function test_structured_mesh()
   @test all(coords[1, mesh.sideset_nodes["left"]] .≈ 0.)
 
   @show mesh
+end
+
+# The counts and extents differ in every direction so that mixing up two
+# directions is visible
+function test_structured_mesh_sets(elem_type, element)
+  ND = ReferenceFiniteElements.dimension(element)
+  mins, maxs, counts = (-1., 0., 1.)[1:ND], (1., 3., 6.)[1:ND], (3, 4, 5)[1:ND]
+  mesh = StructuredMesh(elem_type, mins, maxs, counts)
+  X = mesh.nodal_coords
+  conns = mesh.element_conns["block_1"]
+  side_dofs = ReferenceFiniteElements.boundary_dofs(element)
+
+  @test [extrema(X[d, :]) for d in 1:ND] == collect(zip(mins, maxs))
+  @test length(unique(eachcol(Array(X)))) == prod(counts)
+
+  # every element has positive volume
+  for conn in eachcol(conns)
+    edges = X[:, conn[ND == 3 ? [2, 4, 5] : [2, size(conns, 1)]]] .- X[:, conn[1]]
+    @test det(edges) > 0.
+  end
+
+  planes = Dict(
+    "left" => (1, mins[1]), "right" => (1, maxs[1]),
+    "bottom" => (2, mins[2]), "top" => (2, maxs[2])
+  )
+  if ND == 3
+    planes["back"], planes["front"] = (3, mins[3]), (3, maxs[3])
+  end
+  @test keys(mesh.sideset_elems) == keys(planes)
+  @test keys(mesh.nodeset_nodes) == keys(planes)
+
+  for (name, (d, x)) in planes
+    nodes = findall(==(x), X[d, :])
+    @test sort(mesh.nodeset_nodes[name]) == nodes
+    @test sort(mesh.sideset_nodes[name]) == nodes
+
+    elems, sides = mesh.sideset_elems[name], mesh.sideset_sides[name]
+    n_quads = prod(counts[n] - 1 for n in 1:ND if n != d)
+    @test length(elems) == length(sides) == n_quads
+    @test allunique(elems)
+    for (n, (e, s)) in enumerate(zip(elems, sides))
+      @test mesh.sideset_side_nodes[name][:, n] == conns[side_dofs[:, s], e]
+      @test all(==(x), X[d, conns[side_dofs[:, s], e]])
+    end
+  end
 end
 
 function test_write_mesh()
@@ -122,6 +159,13 @@ end
     test_gmsh_mesh()
   end
   test_structured_mesh()
+  for (elem_type, element) in (
+    ("hex", Hex{Lagrange, 1}()), ("hex8", Hex{Lagrange, 1}()),
+    ("quad", Quad{Lagrange, 1}()), ("quad4", Quad{Lagrange, 1}()),
+    ("tri", Tri{Lagrange, 1}()), ("tri3", Tri{Lagrange, 1}())
+  )
+    test_structured_mesh_sets(elem_type, element)
+  end
   test_write_mesh()
   test_bad_mesh_file_type()
   test_mesh_topology()
