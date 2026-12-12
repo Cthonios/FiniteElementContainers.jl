@@ -593,7 +593,7 @@ function test_lumped_mass_mechanics(bc_func, mesh, physics, props, times, u)
   end
 end
 
-function test_enzyme_safe_consistency(bc_func, f, mesh, physics, props, u)
+function test_enzyme_safe_consistency(bc_func, mesh, physics, props, u)
   dbcs = DirichletBC[
     DirichletBC("u", bc_func; sideset_name = "boundary")
   ]
@@ -625,9 +625,11 @@ end
   test_as_matrix_free_mechanics(bc_func, mesh, physics, props, times, u)
   test_matrix_free_action_full_mechanics(bc_func, mesh, physics, props, times, u)
   test_lumped_mass_mechanics(bc_func, mesh, physics, props, times, u)
+  # test_enzyme_safe_consistency(bc_func, mesh, physics, props, u)
 
   # poisson tests
   bc_func, f, mesh, physics, props, u = _assembler_helper_poisson()
   test_assembler_consistency_poisson(bc_func, mesh, physics, props, u)
   test_matrix_free_action_poisson(bc_func, mesh, physics, props, u)
+  test_enzyme_safe_consistency(bc_func, mesh, physics, props, u)
 end

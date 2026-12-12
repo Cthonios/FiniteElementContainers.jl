@@ -328,39 +328,6 @@ This provides a convenient mechanism for generating higher-order discretizations
 
 ---
 
-# Rigid Body Modes
-
-The mesh infrastructure can automatically compute rigid body modes.
-
-```julia
-R = rigid_body_modes(mesh)
-```
-
-For two-dimensional meshes this returns
-
-* x translation
-* y translation
-* rotation
-
-while three-dimensional meshes return
-
-* Tx
-* Ty
-* Tz
-* Rx
-* Ry
-* Rz
-
-These modes are useful for
-
-* nullspace construction,
-* multigrid methods,
-* constrained optimization,
-* singular stiffness matrices,
-* elasticity verification tests.
-
----
-
 # Writing Meshes
 
 Meshes may be written back to disk using
@@ -369,7 +336,7 @@ Meshes may be written back to disk using
 write_to_file(mesh, "output.g")
 ```
 
-which currently outputs Exodus meshes.
+which currently outputs Exodus meshes, including the element blocks, node sets, side sets, and the node and element ids. An existing file is overwritten.
 
 This allows generated meshes or modified connectivity to be saved for visualization or reuse.
 
@@ -475,7 +442,7 @@ Order = [:type, :function]
 ```
 
 # Structured Meshes
-Simple structured meshes on rectangles or parallepipeds can be create through ```StructuredMesh``` mesh type.
+Simple structured meshes of quads or tris on rectangles and of hexes or tets on parallelepipeds can be created through the ```StructuredMesh``` mesh type.
 
 ```@autodocs
 Modules = [FiniteElementContainers]

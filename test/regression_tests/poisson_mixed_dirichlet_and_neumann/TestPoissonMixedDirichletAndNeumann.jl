@@ -12,7 +12,8 @@ end
 function _poisson_mixed_helper_structured_mesh(elem_type)
     gold_file = Base.source_dir() * "/poisson.gold"
     f(_, _) = 0.0
-    mesh = StructuredMesh(elem_type, (0., 0.), (1., 1.), (11, 11))
+    ND = elem_type == "tet" ? 3 : 2
+    mesh = StructuredMesh(elem_type, ntuple(_ -> 0., ND), ntuple(_ -> 1., ND), ntuple(_ -> 11, ND))
     V = FunctionSpace(mesh, H1Field, Lagrange) 
     physics = Poisson(f)
     props = create_properties(physics)
@@ -134,15 +135,11 @@ end
     end
 
     # structured mesh tests
-    gold_file, mesh, physics, props, u = _poisson_mixed_helper_structured_mesh("quad")
-    mktempdir() do dir
-        output_file = joinpath(dir, "poisson.e")
-        test_poisson_mixed_with_structured_mesh(gold_file, output_file, mesh, physics, props, u)
-    end
-
-    gold_file, mesh, physics, props, u = _poisson_mixed_helper_structured_mesh("tri")
-    mktempdir() do dir
-        output_file = joinpath(dir, "poisson.e")
-        test_poisson_mixed_with_structured_mesh(gold_file, output_file, mesh, physics, props, u)
+    for elem_type in ("quad", "tri", "tet")
+        gold_file, mesh, physics, props, u = _poisson_mixed_helper_structured_mesh(elem_type)
+        mktempdir() do dir
+            output_file = joinpath(dir, "poisson.e")
+            test_poisson_mixed_with_structured_mesh(gold_file, output_file, mesh, physics, props, u)
+        end
     end
 end

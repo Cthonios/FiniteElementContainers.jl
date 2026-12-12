@@ -53,9 +53,11 @@ end
     test_robin_assembly(mesh, PlaneStrain(), ("left", "right", "bottom", "top"), 4.)
   end
 
-  mesh = StructuredMesh("hex", (0., 0., 0.), (1., 1., 1.), (3, 4, 5))
-  ssets = ("left", "right", "bottom", "top", "back", "front")
-  test_robin_assembly(mesh, ThreeDimensional(), ssets, 6.)
+  for elem_type in ("hex", "tet")
+    mesh = StructuredMesh(elem_type, (0., 0., 0.), (1., 1., 1.), (3, 4, 5))
+    ssets = ("left", "right", "bottom", "top", "back", "front")
+    test_robin_assembly(mesh, ThreeDimensional(), ssets, 6.)
+  end
 
   # no Robin BC on the first block and two on the third
   mktempdir() do dir

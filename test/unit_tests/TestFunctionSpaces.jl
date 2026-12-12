@@ -117,6 +117,98 @@ function test_fspace_l2_field(mesh)
   @show fspace = FunctionSpace(mesh, L2Field, Lagrange)
 end
 
+function test_centroid(mesh, expected)
+  V = FunctionSpace(mesh, H1Field, Lagrange)
+  for dev in backends
+    @test FEC.centroid(dev(V)) ≈ expected
+  end
+end
+
+function _check_rigid_body_modes(modes, X, xc)
+  ND, NN = size(X)
+  # rotations with unit angular velocity ω are ω × (x - xc)
+  e = Matrix(1. * I, 3, 3)
+  ωs = ND == 2 ? (e[:, 3],) : eachcol(e)
+  for n in 1:NN
+    dofs = ND * (n - 1) .+ (1:ND)
+    dx = [X[:, n] .- xc; zeros(3 - ND)]
+    @test modes[1:ND, dofs] == I
+    for (i, ω) in enumerate(ωs)
+      @test modes[ND + i, dofs] ≈ cross(ω, dx)[1:ND]
+    end
+  end
+end
+
+function test_current_configuration(mesh)
+  V = FunctionSpace(mesh, H1Field, Lagrange)
+  X = Array(mesh.nodal_coords)
+  ND, NN = size(X)
+
+  U = H1Field(zeros(ND, NN))
+  @test FEC.centroid(V, U) == FEC.centroid(V)
+  @test FEC.rigid_body_modes(V, U) == FEC.rigid_body_modes(V)
+
+  # the quadratic part moves the centroid relative to the body
+  A = reshape(0.1 * (1:ND^2), ND, ND)
+  U = H1Field(A * X .+ 0.3 * X.^2 .+ (1:ND))
+  x = X .+ U
+  xc = vec(sum(x; dims = 2)) ./ NN
+  for dev in backends
+    V_dev, U_dev = dev(V), dev(U)
+    @test FEC.centroid(V_dev, U_dev) ≈ xc
+    modes = FEC.rigid_body_modes(V_dev, U_dev)
+    @test size(modes) == size(FEC.rigid_body_modes(V))
+    @test KA.get_backend(modes) == KA.get_backend(U_dev)
+    _check_rigid_body_modes(Array(modes), x, xc)
+  end
+  # the reference coordinates are not modified
+  @test V.coords == X
+
+  for bad_U in (H1Field(zeros(ND, NN + 1)), H1Field(zeros(ND + 1, NN)), H1Field(zeros(1, NN)))
+    @test_throws DimensionMismatch FEC.centroid(V, bad_U)
+    @test_throws DimensionMismatch FEC.rigid_body_modes(V, bad_U)
+  end
+end
+
+function test_rigid_body_modes(mesh, form)
+  V = FunctionSpace(mesh, H1Field, Lagrange)
+  modes = FEC.rigid_body_modes(V)
+  X = mesh.nodal_coords
+  ND, NN = size(X)
+  xc = FEC.centroid(V)
+  n_modes = ND == 2 ? 3 : 6
+  @test size(modes) == (n_modes, ND * NN)
+
+  _check_rigid_body_modes(modes, X, xc)
+
+  # the modes are the null space of the stiffness of an unconstrained body
+  physics = Mechanics(form)
+  asm = SparseMatrixAssembler(VectorFunction(V, "displ"))
+  p = create_parameters(mesh, asm, physics, create_properties(physics))
+  assemble_stiffness!(asm, stiffness, create_unknowns(asm), p)
+  K = Matrix(stiffness(asm))
+  @test norm(K * modes') < 1e-10 * norm(K) * norm(modes)
+  @test rank(modes) == n_modes
+  @test rank(K; rtol = 1e-10) == ND * NN - n_modes
+
+  for dev in filter(!=(cpu), backends)
+    modes_dev = FEC.rigid_body_modes(dev(V))
+    @test KA.get_backend(modes_dev) == KA.get_backend(dev(V).coords)
+    @test Array(modes_dev) ≈ modes
+  end
+end
+
+# there are no 1D meshes so only the coordinates are 1D
+function test_rigid_body_modes_1d()
+  V = FunctionSpace(StructuredMesh("quad", (0., 0.), (1., 1.), (2, 2)), H1Field, Lagrange)
+  fields = map(fieldnames(typeof(V))) do name
+    name == :coords ? H1Field([0. 1. 2. 5.]) : getfield(V, name)
+  end
+  V = FunctionSpace{false, H1Field}(fields...)
+  @test FEC.centroid(V) ≈ [2.]
+  @test FEC.rigid_body_modes(V) == ones(1, 4)
+end
+
 @testset "FunctionSpaces" begin
   mesh = _function_space_helper()
   test_bad_interp_type(mesh)
@@ -124,4 +216,20 @@ end
   # TODO need an Hcurl test
   test_fspace_hdiv_field(mesh)
   test_fspace_l2_field(mesh)
+
+  X = mesh.nodal_coords
+  test_centroid(mesh, vec(sum(Array(X); dims = 2)) ./ size(X, 2))
+  for elem_type in ("quad", "tri")
+    mesh = StructuredMesh(elem_type, (-1., 0.), (2., 4.), (3, 4))
+    test_centroid(mesh, [0.5, 2.])
+    test_rigid_body_modes(mesh, PlaneStrain())
+    test_current_configuration(mesh)
+  end
+  for elem_type in ("hex", "tet")
+    mesh = StructuredMesh(elem_type, (-1., 0., 1.), (2., 4., 6.), (3, 4, 5))
+    test_centroid(mesh, [0.5, 2., 3.5])
+    test_rigid_body_modes(mesh, ThreeDimensional())
+    test_current_configuration(mesh)
+  end
+  test_rigid_body_modes_1d()
 end

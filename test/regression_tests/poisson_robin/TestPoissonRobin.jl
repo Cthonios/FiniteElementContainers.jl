@@ -2,21 +2,25 @@
 # func = h(u) - h(u_exact) - ∇u_exact ⋅ n with h increasing is satisfied by u_exact.
 
 # -Δu = f with ∇u ⋅ n + α u = r, smooth solution which is not in the FE space
-#   u(x, y) = exp(x) sin(π y)
-#   f(x, y) = (π² - 1) exp(x) sin(π y)
-function _poisson_robin_manufactured()
+#   2D: u = exp(x) sin(π y),     f = (π² - 1) u
+#   3D: u = exp(x + z) sin(π y), f = (π² - 2) u
+function _poisson_robin_manufactured(::Val{ND}) where ND
     α = 2.0
-    u_exact(x) = exp(x[1]) * sin(π * x[2])
-    ∇u_exact(x) = SVector(exp(x[1]) * sin(π * x[2]), π * exp(x[1]) * cos(π * x[2]))
-    f(x, _) = (π^2 - 1.0) * exp(x[1]) * sin(π * x[2])
+    u_exact(x) = exp(sum(x) - x[2]) * sin(π * x[2])
+    function ∇u_exact(x)
+        ∂u∂y = π * exp(sum(x) - x[2]) * cos(π * x[2])
+        return SVector{ND, Float64}(ntuple(d -> d == 2 ? ∂u∂y : u_exact(x), Val(ND)))
+    end
+    f(x, _) = (π^2 - (ND - 1)) * u_exact(x)
     h(u) = α * u
     return u_exact, ∇u_exact, f, h
 end
 
 # linear solution, exact at the nodes, with a nonlinear flux
-function _poisson_robin_nonlinear_patch()
-    u_exact(x) = 0.2 + 0.3 * x[1] + 0.5 * x[2]
-    ∇u_exact(_) = SVector(0.3, 0.5)
+function _poisson_robin_nonlinear_patch(::Val{ND}) where ND
+    ∇u = SVector{ND, Float64}(ntuple(d -> 0.1 + 0.2 * d, Val(ND)))
+    u_exact(x) = 0.2 + dot(∇u, x)
+    ∇u_exact(_) = ∇u
     f(_, _) = 0.0
     h(u) = u + u^3
     return u_exact, ∇u_exact, f, h
@@ -67,26 +71,35 @@ end
 function test_poisson_robin(dev, lsolver; kwargs...)
     normals = (SVector(0., 1.), SVector(-1., 0.), SVector(0., -1.), SVector(1., 0.))
     exo_ssets = zip(("sset_1", "sset_2", "sset_3", "sset_4"), normals)
-    ssets = zip(("top", "left", "bottom", "right"), normals)
+    ssets_2d = zip(("top", "left", "bottom", "right"), normals)
+    ssets_3d = zip(
+        ("top", "left", "bottom", "right", "front", "back"),
+        (map(n -> SVector(n..., 0.), normals)..., SVector(0., 0., 1.), SVector(0., 0., -1.))
+    )
 
     exo_mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
     @test _poisson_robin_error(
-        dev, exo_mesh, exo_ssets, _poisson_robin_manufactured(), lsolver; kwargs...
+        dev, exo_mesh, exo_ssets, _poisson_robin_manufactured(Val(2)), lsolver; kwargs...
     ).max < 5e-4
 
-    for elem_type in ("quad", "tri")
-        errors = map((11, 21, 41)) do n
-            mesh = StructuredMesh(elem_type, (0., 0.), (1., 1.), (n, n))
+    for (elem_type, ND, ssets, counts) in (
+        ("quad", 2, ssets_2d, (11, 21, 41)),
+        ("tri", 2, ssets_2d, (11, 21, 41)),
+        ("tet", 3, ssets_3d, (5, 9, 17))
+    )
+        unit_mesh(n) = StructuredMesh(
+            elem_type, ntuple(_ -> 0., ND), ntuple(_ -> 1., ND), ntuple(_ -> n, ND)
+        )
+        errors = map(counts) do n
             _poisson_robin_error(
-                dev, mesh, ssets, _poisson_robin_manufactured(), lsolver; kwargs...
+                dev, unit_mesh(n), ssets, _poisson_robin_manufactured(Val(ND)), lsolver; kwargs...
             ).rms
         end
         @test log2(errors[1] / errors[2]) > 1.8
         @test log2(errors[2] / errors[3]) > 1.8
 
-        mesh = StructuredMesh(elem_type, (0., 0.), (1., 1.), (11, 11))
         @test _poisson_robin_error(
-            dev, mesh, ssets, _poisson_robin_nonlinear_patch(), lsolver; kwargs...
+            dev, unit_mesh(counts[1]), ssets, _poisson_robin_nonlinear_patch(Val(ND)), lsolver; kwargs...
         ).max < 1e-8
     end
 end
