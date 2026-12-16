@@ -32,7 +32,7 @@ If a backend is not functional, those tests will be skipped.
 A set of tutorials can be found at the following [link](https://cthonios.github.io/FiniteElementContainers.jl/dev/)
 
 # Applications built on FiniteElementContainers.jl
-* [Carina.jl](https://github.com/Cthonios/Carina.jl)
+* [Carina.jl](https://github.com/sandialabs/Carina.jl)
 * [Cthonios.jl](https://github.com/Cthonios/Cthonios.jl)
 
 # CPU execution
