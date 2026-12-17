@@ -71,12 +71,24 @@ function _assemble_block_vector_weakly_enforced_bc!(
       JxW = interps.JxW
   
       f_val = vals[q, e]
-      form = GeneralFormulation{num_fields(X), num_fields(field)}()
-      # NOTE e is obviously not correct below but it isn't used
-      # in this method anyway when field is an AbstractField
-      scatter_with_values!(field, form, e, surf_conns, Nvec, JxW * f_val)
+      _scatter_surface_values!(field, surf_conns, Nvec, JxW * f_val)
     end
   end
+end
+
+# f[(a, i)] += N[a] * vals[i] on the nodes of a side. Atomic since the sides
+# are not colored and neighboring sides share nodes.
+@inline function _scatter_surface_values!(
+  field::AbstractField, surf_conns, N, vals::SVector{NROW, T}
+) where {NROW, T <: Number}
+  NF = num_fields(field)
+  for n in eachindex(N)
+    global_base = NF * (surf_conns[n] - 1)
+    for d in 1:NROW
+      fec_atomic_add!(field, global_base + d, N[n] * vals[d])
+    end
+  end
+  return nothing
 end
 
 """

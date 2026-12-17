@@ -43,27 +43,29 @@ end
 end
 
 @inline function FiniteElementContainers.mass!(
-  storage, e,
-  physics::Poisson, t, dt, props_el, 
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old
+  M_el,
+  physics::Poisson, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old
 )
-  interps = map_interpolants(interps, x_el)
-  (; X_q, N, ∇N_X, JxW) = interps
-  form = GeneralFormulation{size(X_q, 1), num_fields(physics)}()
-  scatter_with_values_and_values!(storage, form, e, conn, N, JxW)
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    (; N, JxW) = interps
+    M_el += JxW * N * N'
+  end
+  return nothing
 end
 
 @inline function FiniteElementContainers.mass_action!(
-  storage, e,
-  physics::Poisson, t, dt, props_el, 
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old, v_el
+  Mv_el,
+  physics::Poisson, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old, v_el
 )
-  interps = map_interpolants(interps, x_el)
-  (; X_q, N, ∇N_X, JxW) = interps
-  form = GeneralFormulation{size(X_q, 1), num_fields(physics)}()
-  scatter_with_values_and_values!(storage, form, e, conn, N, JxW, v_el)
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    (; N, JxW) = interps
+    Mv_el += JxW * dot(N, v_el) * N
+  end
+  return nothing
 end
 
 @inline function FiniteElementContainers.mass_action(
@@ -85,17 +87,18 @@ end
 end
 
 @inline function FiniteElementContainers.residual!(
-  storage, e,
-  physics::Poisson, t, dt, props_el, 
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old
+  R_el,
+  physics::Poisson, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old
 )
-  interps = map_interpolants(interps, x_el)
-  (; X_q, N, ∇N_X, JxW) = interps
-  ∇u_q = interpolate_field_gradients(physics, interps, u_el)
-  form = GeneralFormulation{size(X_q, 1), num_fields(physics)}()
-  scatter_with_gradients!(storage, form, e, conn, ∇N_X, JxW * ∇u_q)
-  scatter_with_values!(storage, form, e, conn, N, -JxW * physics.func(X_q, 0.0))
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    (; X_q, N, ∇N_X, JxW) = interps
+    ∇u_q = interpolate_field_gradients(physics, interps, u_el)
+    R_q = ∇u_q * ∇N_X' - N' * physics.func(X_q, 0.0)
+    R_el += JxW * R_q
+  end
+  return nothing
 end
 
 @inline function FiniteElementContainers.stiffness(
@@ -108,15 +111,16 @@ end
 end
 
 @inline function FiniteElementContainers.stiffness!(
-  storage, e,
-  physics::Poisson, t, dt, props_el, 
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old
+  K_el,
+  physics::Poisson, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old
 )
-  interps = map_interpolants(interps, x_el)
-  (; X_q, N, ∇N_X, JxW) = interps
-  form = GeneralFormulation{size(X_q, 1), num_fields(physics)}()
-  scatter_with_gradients_and_gradients!(storage, form, e, conn, ∇N_X, JxW)
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    (; ∇N_X, JxW) = interps
+    K_el += JxW * ∇N_X * ∇N_X'
+  end
+  return nothing
 end
 
 @inline function FiniteElementContainers.stiffness_action(
@@ -128,13 +132,14 @@ end
 end
 
 @inline function FiniteElementContainers.stiffness_action!(
-  storage, e,
-  physics::Poisson, t, dt, props_el, 
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old, v_el
+  Kv_el,
+  physics::Poisson, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old, v_el
 )
-  interps = map_interpolants(interps, x_el)
-  (; X_q, N, ∇N_X, JxW) = interps
-  form = GeneralFormulation{size(X_q, 1), num_fields(physics)}()
-  scatter_with_gradients_and_gradients!(storage, form, e, conn, ∇N_X, JxW, v_el)
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    (; ∇N_X, JxW) = interps
+    Kv_el += JxW * ∇N_X * (∇N_X' * v_el)
+  end
+  return nothing
 end

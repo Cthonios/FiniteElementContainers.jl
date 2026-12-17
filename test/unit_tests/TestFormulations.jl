@@ -81,16 +81,6 @@ function test_plane_strain()
   @test G[8, 3] ≈ 0.0
   @test G[8, 4] ≈ ∇N_X[4, 2]
 
-  GPv = G * P_vec
-
-  # compare static to in place approach for single element
-  storage = H1Field(zeros(2, 4))
-  conns = 1:4 |> collect
-  P = SMatrix{2, 2, Float64, 4}(P_vec.data)
-  scatter_with_gradients!(storage, form, 1, conns, ∇N_X, P)
-
-  @test all(GPv .≈ storage.data)
-
   B = discrete_symmetric_gradient(form, ∇N_X)
   @test B[1, 1] ≈ ∇N_X[1, 1]
   @test B[1, 2] ≈ 0.0
@@ -131,14 +121,6 @@ function test_plane_strain()
   @test S_vec[2] ≈ S[2, 2]
   @test S_vec[3] ≈ S[1, 2]
 
-  BSv = B * S_vec
-
-  # compare static to in place approach for single element
-  storage = H1Field(zeros(2, 4))
-  conns = 1:4 |> collect
-  scatter_with_symmetric_gradients!(storage, form, 1, conns, ∇N_X, S)
-
-  @test all(BSv .≈ storage.data)
 end 
 
 function test_three_dimensional()
@@ -291,15 +273,6 @@ function test_three_dimensional()
     @test G[n + 2, 9] ≈ ∇N_X[k + 1, 3]
   end
 
-  GPv = G * P_vec
-
-  # compare static to in place approach for single element
-  storage = H1Field(zeros(3, 8))
-  conns = 1:8 |> collect
-  scatter_with_gradients!(storage, form, 1, conns, ∇N_X, ∇u_t)
-
-  @test all(GPv .≈ storage.data)
-
   B = discrete_symmetric_gradient(form, ∇N_X)
   for n in 1:3:24
     k = (n - 1) ÷ 3
@@ -334,14 +307,6 @@ function test_three_dimensional()
   @test S_vec[5] ≈ S[2, 3]
   @test S_vec[6] ≈ S[3, 1]
 
-  BSv = B * S_vec
-
-  # compare static to in place approach for single element
-  storage = H1Field(zeros(3, 8))
-  conns = 1:8 |> collect
-  scatter_with_symmetric_gradients!(storage, form, 1, conns, ∇N_X, S)
-
-  @test all(BSv .≈ storage.data)
 end
 
 @testset "Formulations" begin

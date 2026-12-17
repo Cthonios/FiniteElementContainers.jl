@@ -10,7 +10,15 @@ export to_backend
 export SparseMatrixAssembler
 export ByElement
 export ByQuadraturePoint
+export ElementMatrix
 export ElementState
+export ElementVector
+export gradients_and_gradients_contribution
+export gradients_and_values_contribution
+export gradients_contribution
+export values_and_gradients_contribution
+export values_and_values_contribution
+export values_contribution
 export assembly_granularity
 export as_matrix_free
 export create_assembler_cache
@@ -75,11 +83,6 @@ export discrete_values
 export extract_stress
 export extract_stiffness
 export modify_field_gradients
-export scatter_with_gradients!
-export scatter_with_gradients_and_gradients!
-export scatter_with_symmetric_gradients!
-export scatter_with_values!
-export scatter_with_values_and_values!
 
 # FunctionSpaces
 export FunctionSpace
@@ -277,7 +280,7 @@ include("bcs/BoundaryConditions.jl")
 include("InitialConditions.jl")
 
 include("Formulations.jl")
-include("Scatter.jl")
+include("ElementStorage.jl")
 include("Physics.jl")
 include("assemblers/Assemblers.jl")
 #

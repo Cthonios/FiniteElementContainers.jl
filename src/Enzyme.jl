@@ -144,20 +144,10 @@ function _assemble_vector_block_enzyme_safe!(
     props_el = properties(props, e, b)
   #   # val_el = _element_scratch(return_type, ref_fe, U)
 
-    for q in 1:num_cell_quadrature_points(ref_fe)
-      interps = _cell_interpolants(ref_fe, q)
-      state_old_q = state_variables(state_old, q, e, b)
-      state_new_q = state_variables(state_new, q, e, b)
-      # val_q = func(physics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el)
-      # val_el = _accumulate_q_value(return_type, field, val_q, val_el, q, e)
-
-      # hardcoded to inplace methods
-      func(
-        field, e, physics, t, dt, 
-        props_el, state_old_q, state_new_q,
-        conn, interps, x_el, u_el, u_el_old
-      )
-    end
+    # hardcoded to inplace methods
+    states = ElementState(state_old, state_new, e, b)
+    R_el = _element_storage(AssembledVector(), field, ref_fe, U, conn, e)
+    func(R_el, physics, ref_fe, x_el, t, dt, props_el, states, u_el, u_el_old)
   #   # _assemble_element!(field, val_el, conn, e)
 
   #   # writing inline to avoid atomic call

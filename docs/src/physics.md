@@ -401,9 +401,9 @@ through `state_variables(states, q)` as the pair `(old, new)`.  The kernel
 returns the element quantity: the element vector, matrix or diagonal for
 `assemble_vector!`, `assemble_matrix!`, `assemble_diagonal!` and the actions,
 and a tuple with one entry per quadrature point for `assemble_scalar!` and
-`assemble_quadrature_quantity!`.  The in-place kernels (`residual!`, ...) have
-no element-level form; an assembler with `use_inplace_methods = true` refuses
-such a physics.
+`assemble_quadrature_quantity!`.  The in-place kernels (`residual!`, ...) are
+always called once per element, see [In-Place Assembly](#In-Place-Assembly), so
+they are used the same way whatever the `assembly_granularity`.
 
 # In-Place Assembly
 
@@ -417,7 +417,7 @@ stiffness(...)
 mass(...)
 ```
 
-while the second scatters contributions **directly into the global assembly storage**
+while the second accumulates contributions **directly into a view of the global assembly storage**
 
 ```julia
 residual!(...)
@@ -492,133 +492,89 @@ This approach is easy to read and is often ideal for prototyping new formulation
 
 ### Direct Assembly
 
-For production simulations, however, allocating a temporary element vector for every quadrature point and every element can become expensive.
+For production simulations, the element contributions can instead be **accumulated directly into the global assembly storage**.
 
-Instead, the framework allows the local contributions to be **scattered directly into the global assembly buffer**.
+An in-place kernel is called **once per element** with the signature
+
+```julia
+residual!(R_el, physics, ref_fe, X_el, t, dt, props_el, state, u_el, u_el_old)
+stiffness!(K_el, physics, ref_fe, X_el, t, dt, props_el, state, u_el, u_el_old)
+stiffness_action!(Kv_el, physics, ref_fe, X_el, t, dt, props_el, state, u_el, u_el_old, v_el)
+```
+
+and loops over the quadrature points of the element itself.
+`map_interpolants(ref_fe, X_el, q)` returns the interpolants of quadrature point `q` mapped to the element,
+and, for a physics with state variables, `state_old_q, state_new_q = state_variables(state, q)` returns those of quadrature point `q`.
+
+The first argument is element level storage that wraps the global storage, built by the assembler once per element:
+
+- `ElementVector`, for `residual!`, `stiffness_action!` and `mass_action!`, is a vector over the global field
+  that holds the global ids of the element's degrees of freedom.
+- `ElementMatrix`, for `stiffness!` and `mass!`, is a matrix over the element's column major block of the
+  sparse matrix values.
+
+Both are indexed with element local degree-of-freedom ids, local dof `d` of node `n` being `NF * (n - 1) + d`.
+A quadrature point contribution is added into the global storage with `+=` (or removed with `-=`), so no element
+vector or matrix is ever stored. For an `ElementVector` it is an `SVector` in that ordering or an `NF × NNPE` static
+matrix such as `∇u_q * ∇N_X'`, whose column major order is the same ordering; for an `ElementMatrix` it is an
+`NDOF × NDOF` `SMatrix`.
 
 The Poisson implementation becomes
 
 ```julia
 @inline function FiniteElementContainers.residual!(
-    storage,
-    e,
+    R_el,
     physics,
+    ref_fe,
+    X_el,
     t,
     dt,
     props_el,
-    state_old_q,
-    state_new_q,
-    conn,
-    interps,
-    x_el,
+    state,
     u_el,
     u_el_old
 )
 
-    interps = map_interpolants(interps, x_el)
+    for q in 1:num_cell_quadrature_points(ref_fe)
 
-    (; X_q, N, ∇N_X, JxW) = interps
+        interps =
+            map_interpolants(
+                ref_fe,
+                X_el,
+                q
+            )
 
-    ∇u_q =
-        interpolate_field_gradients(
-            physics,
-            interps,
-            u_el
-        )
+        (; X_q, N, ∇N_X, JxW) = interps
 
-    form =
-        GeneralFormulation{
-            size(X_q,1),
-            num_fields(physics)
-        }()
+        ∇u_q =
+            interpolate_field_gradients(
+                physics,
+                interps,
+                u_el
+            )
 
-    scatter_with_gradients!(
-        storage,
-        form,
-        e,
-        conn,
-        ∇N_X,
-        JxW*∇u_q
-    )
+        R_q =
+            ∇u_q * ∇N_X'
+            -
+            N' * physics.func(X_q,0)
 
-    scatter_with_values!(
-        storage,
-        form,
-        e,
-        conn,
-        N,
-        -JxW*physics.func(X_q,0)
-    )
+        R_el += JxW * R_q
+
+    end
 
     return nothing
 
 end
 ```
 
-Notice that **no residual vector is ever explicitly constructed**.
+Notice that **no element residual vector is ever stored**.
 
-Instead, each contribution is immediately accumulated into the global assembly storage.
-
----
-
-### Understanding the Scatter Operations
-
-The helper functions encapsulate common finite element assembly patterns.
-
-For example,
-
-```julia
-scatter_with_gradients!(
-    storage,
-    form,
-    e,
-    conn,
-    ∇N_X,
-    JxW*∇u_q
-)
-```
-
-computes the gradient contribution
-
-[
-\int_{\Omega_e}
-\nabla N^T
-\nabla u
-,d\Omega
-]
-
-and scatters the resulting entries directly into the global residual vector.
-
-Similarly,
-
-```julia
-scatter_with_values!(
-    storage,
-    form,
-    e,
-    conn,
-    N,
-    -JxW*physics.func(X_q,0)
-)
-```
-
-adds the forcing term
-
-[
--\int_{\Omega_e}
-N^T f
-,d\Omega.
-]
-
-The framework handles all indexing, degree-of-freedom ordering, and accumulation internally.
-
-The physics implementation simply specifies the mathematical quantity being integrated.
+The quadrature point contribution is the same quantity the return-value interface computes, and `R_el += ...`
+accumulates it straight into the global residual.
 
 ---
 
 ### Why This Matters
-
-The `residual!` interface avoids allocating temporary element vectors entirely.
 
 Instead of
 
@@ -635,39 +591,22 @@ assemble globally
 the computation becomes
 
 ```
-quadrature
+element
+      ↓
+for each quadrature point
       ↓
 compute local contribution
       ↓
-scatter directly into global storage
+accumulate into the ElementVector over global storage
 ```
 
-This reduces memory traffic and temporary allocations, which can have a significant impact for large nonlinear simulations.
+This removes the element level storage and its assembly pass.
 
 ---
 
 Exactly the same idea applies to the other finite element operators.
 
-For example,
-
-```julia
-stiffness!(...)
-```
-
-uses helper routines such as
-
-```julia
-scatter_with_gradients_and_gradients!(
-    storage,
-    form,
-    e,
-    conn,
-    ∇N_X,
-    JxW
-)
-```
-
-to assemble
+For example, `stiffness!(...)` accumulates
 
 [
 \int_{\Omega_e}
@@ -676,29 +615,53 @@ to assemble
 ,d\Omega
 ]
 
-directly into the global sparse matrix.
-
-Likewise,
+with
 
 ```julia
-mass!(...)
+K_el += JxW * ∇N_X * ∇N_X'
 ```
 
-uses
+directly into the element's block of the global sparse matrix values through an `ElementMatrix`.
+
+---
+
+### Element Contributions
+
+For vector valued problems such as solid mechanics, a quadrature point contribution written as a static array,
+e.g. `G' * K * G` with the discrete gradient `G`, is an `NDOF × NDOF` `SMatrix` that grows quickly with the element order
+and dominates compile times. Instead, a quadrature point contribution can be added lazily: the helpers below only
+store the shape functions and the material quantity at the quadrature point, and `+=` runs the index loops straight
+into the global storage.
+
+| Helper | Weak form | Adds into |
+|---|---|---|
+| `gradients_contribution(form, ∇N_X, P)` | ``R_{ai} = \sum_J P_{iJ} \partial N_a / \partial X_J`` | `ElementVector` |
+| `values_contribution(form, N, f)` | ``R_{ai} = N_a f_i`` | `ElementVector` |
+| `gradients_and_gradients_contribution(form, ∇N_X, A)` | ``K_{ai,bk} = \sum_{J,L} \partial N_a / \partial X_J A_{iJkL} \partial N_b / \partial X_L`` | `ElementMatrix` |
+| `gradients_and_values_contribution(form, ∇N_X, N, B)` | ``K_{ai,b} = \sum_J B_{iJ} \partial N_a / \partial X_J N_b`` | `ElementMatrix` |
+| `values_and_gradients_contribution(form, N, ∇N_X, B)` | ``K_{a,bk} = \sum_L N_a B_{kL} \partial N_b / \partial X_L`` | `ElementMatrix` |
+| `values_and_values_contribution(form, N, ρ)` | ``M_{ai,bk} = \delta_{ik} N_a ρ N_b`` | `ElementMatrix` |
+
+The order of the tensor picks the fields it acts on: a second order flux `P` (or fourth order tangent `A`) acts on the
+`ND` components of a vector field, while a first order flux `q` (or a second order tangent `G`, or a number `k` for
+``k \delta_{JL}``) acts on a single scalar field. All tensors are 3D; for a `PlaneStrain` formulation only their in-plane
+components enter. The keywords `dof_start` (vectors) and `row_dof_start`, `col_dof_start` (matrices) place a block in a
+coupled element, e.g. with `PlaneStrain{3}()` a displacement on dofs 1 and 2 and a phase field on dof 3.
+
+The action of any bilinear form contribution on an element vector `v_el` is added to an `ElementVector` with
+`Kv_el += c * v_el`, again without forming the element matrix.
+
+A hyperelastic residual, stiffness and stiffness action then read
 
 ```julia
-scatter_with_values_and_values!(...)
+P_q = pk1_stress(...)
+R_el += gradients_contribution(physics.formulation, ∇N_X, JxW * P_q)
+
+A_q = material_tangent(...)
+K_el += gradients_and_gradients_contribution(physics.formulation, ∇N_X, JxW * A_q)
+
+Kv_el += gradients_and_gradients_contribution(physics.formulation, ∇N_X, JxW * A_q) * v_el
 ```
-
-to assemble
-
-[
-\int_{\Omega_e}
-N^T N
-,d\Omega
-]
-
-without ever explicitly constructing an element mass matrix.
 
 ---
 
@@ -718,13 +681,13 @@ since these closely resemble the mathematical weak form.
 Once the formulation has been verified, the corresponding in-place versions
 
 ```julia
-energy!(...)
 residual!(...)
 stiffness!(...)
 mass!(...)
 ```
 
-can be implemented using the `scatter_with_*` helper routines to eliminate potentially large ```StaticArrays``` that may blow out the stack and obtain significantly better performance on large-scale simulations.
+follow by looping over the quadrature points and accumulating the same quadrature point quantities with `+=`,
+using the element contributions above in place of large static arrays.
 
 
 ---

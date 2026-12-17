@@ -133,6 +133,16 @@ $(TYPEDSIGNATURES)
 end
 
 """
+$(TYPEDSIGNATURES)
+Cell interpolants of quadrature point ```q``` of ```ref_fe``` mapped to the
+element with nodal coordinates ```X_el```, for the quadrature loops of the
+in-place kernels.
+"""
+@inline function map_interpolants(ref_fe::R, X_el, q::Int) where R <: ReferenceFE
+  return map_interpolants(_cell_interpolants(ref_fe, q), X_el)
+end
+
+"""
 $(TYPEDEF)
 The state variables of one element, handed to the kernels of a physics with
 `assembly_granularity(physics) == ByElement()`.  `state_variables(states, q)` returns
@@ -167,17 +177,6 @@ end
   return SVector{N, T}(ntuple(i -> K_el[i, i], Val(N)))
 end
 @inline _element_value(::AssembledReturnType, val_el) = val_el
-
-@inline _check_element_assembly_supported(physics, fname) =
-  _check_element_assembly_supported(assembly_granularity(physics), physics, fname)
-@inline _check_element_assembly_supported(::ByQuadraturePoint, physics, fname) = nothing
-@inline function _check_element_assembly_supported(::ByElement, physics, fname)
-  error(
-    "$fname: the in-place assembly kernels are defined per quadrature point " *
-    "and are not available for a physics assembled by element " *
-    "($(typeof(physics))); build the assembler with use_inplace_methods = false."
-  )
-end
 
 # The element quantity of the return-type assemblies, at either granularity.
 @inline function _element_quantity(
@@ -302,6 +301,30 @@ end
   NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
   NxNDof = NNPE * NF
   return zeros(SVector{NxNDof, eltype(U)})
+end
+
+"""
+$(TYPEDSIGNATURES)
+Element level storage of element ```e``` for an in-place matrix assembly,
+an ```ElementMatrix``` over the values of its block.
+"""
+@inline function _element_storage(
+  ::AssembledMatrix, storage, ref_fe, U::H1Field{T, D, NF}, conn, e
+) where {T, D, NF}
+  NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
+  NxNDof = NNPE * NF
+  return ElementMatrix(storage, Val(NxNDof), e)
+end
+
+"""
+$(TYPEDSIGNATURES)
+Element level storage of element ```e``` for an in-place vector assembly,
+an ```ElementVector``` over the field.
+"""
+@inline function _element_storage(
+  ::AssembledVector, storage::AbstractField, ref_fe, U, conn, e
+)
+  return ElementVector(storage, conn)
 end
 
 @inline function _element_scratch(
@@ -514,23 +537,15 @@ function _assemble_block!(
   T        <: Number,
   Solution <: AbstractField
 }
-  _check_element_assembly_supported(physics, "_assemble_block!")
   conns = conns_all.data
   coffset = block_offset(conns_all, b)
   foreach_element(conns_all, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
     x_el, u_el, u_el_old = element_level_fields(ref_fe, conn, X, U, U_old)
     props_el = properties(props, e, b)
-    for q in 1:num_cell_quadrature_points(ref_fe)
-      interps = _cell_interpolants(ref_fe, q)
-      state_old_q = state_variables(state_old, q, e, b)
-      state_new_q = state_variables(state_new, q, e, b)
-      func!(
-        field, e, physics, t, Δt, 
-        props_el, state_old_q, state_new_q,
-        conn, interps, x_el, u_el, u_el_old
-      )
-    end
+    states = ElementState(state_old, state_new, e, b)
+    K_el = _element_storage(AssembledMatrix(), field, ref_fe, U, conn, e)
+    func!(K_el, physics, ref_fe, x_el, t, Δt, props_el, states, u_el, u_el_old)
   end
 end
 

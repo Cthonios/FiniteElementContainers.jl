@@ -110,21 +110,37 @@ function test_element_assembly_and_quadrature_assembly_consistency(mesh, u, f, d
   @test asm_e.stiffness_action_storage ≈ asm_q.stiffness_action_storage
 end
 
-function test_element_assembly_in_place_refuse_element_physics(mesh, u, f, dbcs)
-  physics = ElementWise(Poisson(f))
-  asm = SparseMatrixAssembler(
-    u;
-    sparse_matrix_type = :csc,
-    use_condensed = false,
-    use_inplace_methods = true
+# the in-place kernels are called once per element whatever the granularity
+for kernel in (:residual!, :stiffness!)
+  @eval @inline function FiniteElementContainers.$kernel(
+    X_el, physics::ElementWise, ref_fe, x_el, t, dt, props_el, states, u_el, u_el_old
   )
-  p = create_parameters(mesh, asm, physics, create_properties(physics); dirichlet_bcs = dbcs)
-  Uu = create_unknowns(asm)
-  @test_throws ErrorException assemble_vector!(asm, residual, Uu, p)
+    return FiniteElementContainers.$kernel(X_el, physics.inner, ref_fe, x_el, t, dt, props_el, states, u_el, u_el_old)
+  end
+end
+
+function test_element_assembly_in_place_element_physics(mesh, u, f, dbcs)
+  asms = map((Poisson(f), ElementWise(Poisson(f)))) do physics
+    asm = SparseMatrixAssembler(
+      u;
+      sparse_matrix_type = :csc,
+      use_condensed = false,
+      use_inplace_methods = true
+    )
+    p = create_parameters(mesh, asm, physics, create_properties(physics); dirichlet_bcs = dbcs)
+    Uu = create_unknowns(asm)
+    Uu .= sin.(1.0:length(Uu))
+    assemble_vector!(asm, residual!, Uu, p)
+    assemble_stiffness!(asm, stiffness!, Uu, p)
+    asm
+  end
+  @test residual(asms[2]) ≈ residual(asms[1])
+  @test maximum(abs, residual(asms[1])) > 0
+  @test stiffness(asms[2]) ≈ stiffness(asms[1])
 end
 
 @testset "Element Level Assembly" begin
   mesh, u, f, dbcs = _element_assembly_helper()
   test_element_assembly_and_quadrature_assembly_consistency(mesh, u, f, dbcs)
-  test_element_assembly_in_place_refuse_element_physics(mesh, u, f, dbcs)
+  test_element_assembly_in_place_element_physics(mesh, u, f, dbcs)
 end

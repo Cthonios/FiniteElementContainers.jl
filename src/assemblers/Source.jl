@@ -45,6 +45,7 @@ function _assemble_block_vector_source!(
   foreach_element(block_elem_ids, b; block_size = ASSEMBLE_VECTOR_SOURCE_GPU_BLOCK_SIZE) do e
     conn = connectivity(ref_fe, conns, e, coffset)
     X_el = _element_level_fields_flat(X, ref_fe, conn)
+    R_el = _element_storage(AssembledVector(), field, ref_fe, U, conn, e)
   
     for q in 1:num_cell_quadrature_points(ref_fe)
       interps = _cell_interpolants(ref_fe, q)
@@ -52,9 +53,7 @@ function _assemble_block_vector_source!(
       N = interps.N
       JxW  = interps.JxW
       b_val = vals[q, e]
-  
-      form = GeneralFormulation{num_fields(X), num_fields(field)}()
-      scatter_with_values!(field, form, e, conn, N, -JxW * b_val)
+      R_el -= JxW * b_val * N'
     end
   end
 end
