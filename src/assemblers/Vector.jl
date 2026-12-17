@@ -121,22 +121,14 @@ function _assemble_vector_block!(
   T        <: Number,
   Solution <: AbstractField
 }
-  _check_element_assembly_supported(physics, "_assemble_block!")
   conns = conns_all.data
   coffset = block_offset(conns_all, b)
   foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
     x_el, u_el, u_el_old = element_level_fields(ref_fe, conn, X, U, U_old)
     props_el = properties(props, e, b)
-    for q in 1:num_cell_quadrature_points(ref_fe)
-      interps = _cell_interpolants(ref_fe, q)
-      state_old_q = state_variables(state_old, q, e, b)
-      state_new_q = state_variables(state_new, q, e, b)
-      func!(
-        field, e, physics, t, Δt, 
-        props_el, state_old_q, state_new_q,
-        conn, interps, x_el, u_el, u_el_old
-      )
-    end
+    states = ElementState(state_old, state_new, e, b)
+    R_el = _element_storage(AssembledVector(), field, ref_fe, U, conn, e)
+    func!(R_el, physics, ref_fe, x_el, t, Δt, props_el, states, u_el, u_el_old)
   end
 end

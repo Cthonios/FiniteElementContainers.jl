@@ -485,7 +485,7 @@ $(TYPEDSIGNATURES)
 this doesn't appear to be used.
 """
 function update_dofs!(asm::AbstractAssembler, p::Parameters)
-  update_dofs!(asm, p.dirichlet_bcs, asm.periodic_bcs)
+  update_dofs!(asm, p.dirichlet_bcs, p.periodic_bcs)
   return nothing
 end
 

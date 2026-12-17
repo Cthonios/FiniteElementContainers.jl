@@ -100,14 +100,16 @@ end
 end
 
 @inline function FiniteElementContainers.mass!(
-  storage, e,
-  physics::Mechanics, t, dt, props_el,
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old
+  M_el,
+  physics::Mechanics, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old
 )
-  interps = map_interpolants(interps, x_el)
-  (; X_q, N, ∇N_X, JxW) = interps
-  scatter_with_values_and_values!(storage, physics.formulation, e, conn, N, JxW * props_el[1])
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    (; N, JxW) = interps
+    M_el += values_and_values_contribution(physics.formulation, N, JxW * props_el[1])
+  end
+  return nothing
 end
 
 @inline function FiniteElementContainers.lumped_mass(
@@ -141,14 +143,16 @@ end
 end
 
 @inline function FiniteElementContainers.mass_action!(
-  storage, e,
-  physics::Mechanics, t, dt, props_el, 
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old, v_el
+  Mv_el,
+  physics::Mechanics, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old, v_el
 )
-  interps = map_interpolants(interps, x_el)
-  (; N, JxW) = interps
-  scatter_with_values_and_values!(storage, physics.formulation, e, conn, N, JxW * props_el[1], v_el)
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    (; N, JxW) = interps
+    Mv_el += values_and_values_contribution(physics.formulation, N, JxW * props_el[1]) * v_el
+  end
+  return nothing
 end
 
 # note for CUDA things crash without inline
@@ -171,20 +175,23 @@ end
 end
 
 @inline function FiniteElementContainers.residual!(
-  storage, e,
-  physics::Mechanics, t, dt, props_el, 
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old
+  R_el,
+  physics::Mechanics, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old
 )
-  interps = map_interpolants(interps, x_el)
-  (; X_q, N, ∇N_X, JxW) = interps
-  ∇u_q = interpolate_field_gradients(physics, interps, u_el)
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    state_old_q, state_new_q = FiniteElementContainers.state_variables(state, q)
+    (; ∇N_X, JxW) = interps
+    ∇u_q = interpolate_field_gradients(physics, interps, u_el)
 
-  # kinematics
-  ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
-  # constitutive
-  P_q = gradient(z -> strain_energy(z, state_old_q, props_el, dt), ∇u_q)
-  scatter_with_gradients!(storage, physics.formulation, e, conn, ∇N_X, JxW * P_q)
+    # kinematics
+    ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
+    # constitutive
+    P_q = gradient(z -> strain_energy(z, state_old_q, props_el, dt), ∇u_q)
+    R_el += gradients_contribution(physics.formulation, ∇N_X, JxW * P_q)
+  end
+  return nothing
 end
 
 @inline function FiniteElementContainers.stiffness(
@@ -205,22 +212,23 @@ end
 end
 
 @inline function FiniteElementContainers.stiffness!(
-  storage, e,
-  physics::Mechanics, t, dt, props_el, 
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old
+  K_el,
+  physics::Mechanics, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old
 )
-  interps = map_interpolants(interps, x_el)
-  (; X_q, N, ∇N_X, JxW) = interps
-  ∇u_q = interpolate_field_gradients(physics, interps, u_el)
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    state_old_q, state_new_q = FiniteElementContainers.state_variables(state, q)
+    (; ∇N_X, JxW) = interps
+    ∇u_q = interpolate_field_gradients(physics, interps, u_el)
 
-  # kinematics
-  ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
-  # constitutive
-  K_q = hessian(z -> strain_energy(z, state_old_q, props_el, dt), ∇u_q)
-  scatter_with_gradients_and_gradients!(
-    storage, physics.formulation, e, conn, ∇N_X, JxW * K_q
-  )
+    # kinematics
+    ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
+    # constitutive
+    A_q = hessian(z -> strain_energy(z, state_old_q, props_el, dt), ∇u_q)
+    K_el += gradients_and_gradients_contribution(physics.formulation, ∇N_X, JxW * A_q)
+  end
+  return nothing
 end
 
 @inline function FiniteElementContainers.stiffness_action(
@@ -237,15 +245,18 @@ end
 end
 
 @inline function FiniteElementContainers.stiffness_action!(
-  storage, e,
-  physics::Mechanics, t, dt, props_el, 
-  state_old_q, state_new_q,
-  conn, interps, x_el, u_el, u_el_old, v_el
+  Kv_el,
+  physics::Mechanics, ref_fe, X_el, t, dt, props_el, state,
+  u_el, u_el_old, v_el
 )
-  interps = map_interpolants(interps, x_el)
-  (; ∇N_X, JxW) = interps
-  ∇u_q = interpolate_field_gradients(physics, interps, u_el)
-  ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
-  K_q = hessian(z -> strain_energy(z, state_old_q, props_el, dt), ∇u_q)
-  scatter_with_gradients_and_gradients!(storage, physics.formulation, e, conn, ∇N_X, JxW * K_q, v_el)
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    state_old_q, state_new_q = FiniteElementContainers.state_variables(state, q)
+    (; ∇N_X, JxW) = interps
+    ∇u_q = interpolate_field_gradients(physics, interps, u_el)
+    ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
+    A_q = hessian(z -> strain_energy(z, state_old_q, props_el, dt), ∇u_q)
+    Kv_el += gradients_and_gradients_contribution(physics.formulation, ∇N_X, JxW * A_q) * v_el
+  end
+  return nothing
 end

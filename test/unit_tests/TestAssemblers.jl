@@ -613,9 +613,208 @@ function test_enzyme_safe_consistency(bc_func, mesh, physics, props, u)
   @test all(R1 .≈ R2)
 end
 
+function test_element_storage_wrappers()
+  # element local dof NF * (n - 1) + d is dof d of global node conn[n]
+  field = H1Field(zeros(2, 5))
+  conn = SVector{3, Int}(5, 2, 4)
+  R_el = ElementVector(field, conn)
+  @test size(R_el) == (6,)
+  R_el[3] = 1.0
+  @test field[1, 2] ≈ 1.0
+
+  # += and -= accumulate into the global field and return the wrapper itself
+  R_q = SVector{6, Float64}(1:6)
+  R_old = R_el
+  R_el += R_q
+  @test R_el === R_old
+  R_el -= 0.5 * R_q
+  @test field[1, 5] ≈ 0.5
+  @test field[2, 5] ≈ 1.0
+  @test field[1, 2] ≈ 2.5
+  @test field[2, 4] ≈ 3.0
+  @test all(field[:, [1, 3]] .== 0.0)
+  @test all(R_el .≈ (SVector{6, Float64}(0.0, 0.0, 1.0, 0.0, 0.0, 0.0) + 0.5 * R_q))
+
+  # NF × NNPE static matrices are taken in column major, i.e. dof, order
+  R_old = copy(reshape(field.data, 2, 5))
+  R_el += SMatrix{2, 3, Float64, 6}(1:6)
+  @test reshape(field.data, 2, 5)[:, [5, 2, 4]] ≈ R_old[:, [5, 2, 4]] + reshape(1.0:6.0, 2, 3)
+  R_el -= SMatrix{2, 3, Float64, 6}(1:6)
+  @test reshape(field.data, 2, 5) ≈ R_old
+  @test_throws DimensionMismatch R_el + SMatrix{2, 2, Float64, 4}(1:4)
+
+  # element 2 owns values 10:18, column major
+  storage = zeros(3 * 9)
+  K_el = ElementMatrix(storage, Val(3), 2)
+  @test size(K_el) == (3, 3)
+  K_el[2, 3] = 5.0
+  @test storage[9 + 2 + 3 * 2] ≈ 5.0
+
+  K_q = SMatrix{3, 3, Float64, 9}(1:9)
+  K_old = K_el
+  K_el += K_q
+  @test K_el === K_old
+  K_el -= 2.0 * K_q
+  @test all(K_el .≈ -K_q + SMatrix{3, 3, Float64, 9}(0, 0, 0, 0, 0, 0, 0, 5.0, 0))
+  @test all(storage[1:9] .== 0.0)
+  @test all(storage[19:27] .== 0.0)
+end
+
+function test_map_interpolants()
+  mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
+  V = FunctionSpace(mesh, H1Field, Lagrange)
+  ref_fe = first(values(V.ref_fes))
+  X_el = SVector{8, Float64}(0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 0.0, 1.0)
+  for q in 1:num_cell_quadrature_points(ref_fe)
+    interps = map_interpolants(ref_fe, X_el, q)
+    interps_gold = map_interpolants(FEC._cell_interpolants(ref_fe, q), X_el)
+    @test interps.JxW ≈ interps_gold.JxW
+    @test interps.∇N_X ≈ interps_gold.∇N_X
+    @test interps.N ≈ interps_gold.N
+  end
+end
+
+# compares the lazy contributions to G' * P, G' * K * G and kron(N * N', I)
+# built from the static discrete gradient for one element
+function _test_element_contributions(form, ::Val{NN}, ::Val{ND}) where {NN, ND}
+  NF = ND
+  NDOF = NN * NF
+  N = SVector{NN, Float64}(rand(NN))
+  ∇N_X = SMatrix{NN, ND, Float64, NN * ND}(rand(NN, ND))
+  v_el = SVector{NDOF, Float64}(rand(NDOF))
+  F = one(Tensor{2, 3, Float64, 9}) + 0.1 * rand(Tensor{2, 3, Float64, 9})
+  P = rand(Tensor{2, 3, Float64, 9})
+  A = rand(Tensor{4, 3, Float64, 81})
+  σ = rand(SymmetricTensor{2, 3, Float64, 6})
+  C = rand(SymmetricTensor{4, 3, Float64, 36})
+  G = discrete_gradient(form, ∇N_X)
+  conn = SVector{NN, Int}(1:NN)
+
+  for (vals, gold) in ((P, G * extract_stress(form, P)),
+                       (σ, G * extract_stress(form, convert(Tensor{2, 3, Float64, 9}, σ))))
+    field = H1Field(zeros(NF, NN))
+    R_el = ElementVector(field, conn)
+    R_el += gradients_contribution(form, ∇N_X, 2.0 * vals)
+    R_el -= gradients_contribution(form, ∇N_X, vals)
+    @test vec(field.data) ≈ gold
+  end
+
+  for (vals, K_voigt) in ((A, extract_stiffness(form, A)),
+                          (C, extract_stiffness(form, convert(Tensor{4, 3, Float64, 81}, C))))
+    gold = G * K_voigt * G'
+    storage = zeros(2 * NDOF * NDOF)
+    K_el = ElementMatrix(storage, Val(NDOF), 2)
+    K_el += gradients_and_gradients_contribution(form, ∇N_X, vals)
+    @test K_el ≈ gold
+    @test all(storage[1:NDOF * NDOF] .== 0.0)
+
+    field = H1Field(zeros(NF, NN))
+    Kv_el = ElementVector(field, conn)
+    Kv_el += gradients_and_gradients_contribution(form, ∇N_X, vals) * v_el
+    @test vec(field.data) ≈ gold * v_el
+  end
+
+  M_gold = kron(N * N', one(SMatrix{NF, NF, Float64, NF * NF}))
+  storage = zeros(NDOF * NDOF)
+  M_el = ElementMatrix(storage, Val(NDOF), 1)
+  M_el += values_and_values_contribution(form, N, 3.0)
+  @test M_el ≈ 3.0 * M_gold
+
+  field = H1Field(zeros(NF, NN))
+  Mv_el = ElementVector(field, conn)
+  Mv_el += values_and_values_contribution(form, N, 3.0) * v_el
+  Mv_el -= values_and_values_contribution(form, N, 1.0) * v_el
+  @test vec(field.data) ≈ 2.0 * M_gold * v_el
+end
+
+# displacement on dofs 1 and 2 coupled to a scalar field on dof 3, against
+# dense loops over K_(a,i)(b,k)
+function test_coupled_element_contributions()
+  NN, ND, NF = 4, 2, 3
+  NDOF = NN * NF
+  form = PlaneStrain{NF}()
+  N = SVector{NN, Float64}(rand(NN))
+  ∇N_X = SMatrix{NN, ND, Float64, NN * ND}(rand(NN, ND))
+  v_el = SVector{NDOF, Float64}(rand(NDOF))
+  P, B, G = rand(Tensor{2, 3, Float64, 9}), rand(Tensor{2, 3, Float64, 9}), rand(Tensor{2, 3, Float64, 9})
+  A = rand(Tensor{4, 3, Float64, 81})
+  q, h = rand(Vec{3, Float64}), rand(Vec{3, Float64})
+  f, c, κ = rand(), rand(), rand()
+  dof(a, i) = NF * (a - 1) + i
+
+  R_gold = zeros(NDOF)
+  K_gold = zeros(NDOF, NDOF)
+  for a in 1:NN
+    for i in 1:ND
+      R_gold[dof(a, i)] = sum(P[i, J] * ∇N_X[a, J] for J in 1:ND)
+    end
+    R_gold[dof(a, 3)] = f * N[a] + sum(q[J] * ∇N_X[a, J] for J in 1:ND)
+    for b in 1:NN
+      for i in 1:ND, k in 1:ND
+        K_gold[dof(a, i), dof(b, k)] = sum(∇N_X[a, J] * A[i, J, k, L] * ∇N_X[b, L] for J in 1:ND, L in 1:ND)
+      end
+      for i in 1:ND
+        K_gold[dof(a, i), dof(b, 3)] = sum(B[i, J] * ∇N_X[a, J] for J in 1:ND) * N[b]
+        K_gold[dof(a, 3), dof(b, i)] = N[a] * sum(B[i, L] * ∇N_X[b, L] for L in 1:ND)
+      end
+      K_gold[dof(a, 3), dof(b, 3)] = c * N[a] * N[b] +
+        sum(h[J] * (N[a] * ∇N_X[b, J] + ∇N_X[a, J] * N[b]) for J in 1:ND) +
+        sum(∇N_X[a, J] * (G[J, L] + κ * (J == L)) * ∇N_X[b, L] for J in 1:ND, L in 1:ND)
+    end
+  end
+
+  contributions = (
+    gradients_and_gradients_contribution(form, ∇N_X, A),
+    gradients_and_values_contribution(form, ∇N_X, N, B; col_dof_start = 3),
+    values_and_gradients_contribution(form, N, ∇N_X, B; row_dof_start = 3),
+    values_and_values_contribution(form, N, c; row_dof_start = 3, col_dof_start = 3),
+    gradients_and_values_contribution(form, ∇N_X, N, h; row_dof_start = 3, col_dof_start = 3),
+    values_and_gradients_contribution(form, N, ∇N_X, h; row_dof_start = 3, col_dof_start = 3),
+    gradients_and_gradients_contribution(form, ∇N_X, G; row_dof_start = 3, col_dof_start = 3),
+    gradients_and_gradients_contribution(form, ∇N_X, κ; row_dof_start = 3, col_dof_start = 3)
+  )
+  K_el = ElementMatrix(zeros(NDOF * NDOF), Val(NDOF), 1)
+  field = H1Field(zeros(NF, NN))
+  Kv_el = ElementVector(field, SVector{NN, Int}(1:NN))
+  for c_q in contributions
+    K_el += c_q
+    Kv_el += c_q * v_el
+  end
+  @test K_el ≈ K_gold
+  @test vec(field.data) ≈ K_gold * v_el
+
+  field = H1Field(zeros(NF, NN))
+  R_el = ElementVector(field, SVector{NN, Int}(1:NN))
+  R_el += gradients_contribution(form, ∇N_X, P)
+  R_el += values_contribution(form, N, f; dof_start = 3)
+  R_el += gradients_contribution(form, ∇N_X, q; dof_start = 3)
+  @test vec(field.data) ≈ R_gold
+
+  # vector valued sources on consecutive fields
+  field = H1Field(zeros(NF, NN))
+  R_el = ElementVector(field, SVector{NN, Int}(1:NN))
+  R_el += values_contribution(form, N, SVector{2, Float64}(1.0, 2.0); dof_start = 2)
+  R_data = reshape(field.data, NF, NN)
+  @test all(R_data[1, :] .== 0.0)
+  @test R_data[2, :] ≈ N
+  @test R_data[3, :] ≈ 2.0 * N
+
+  # a block that does not fit in the fields
+  @test_throws BoundsError gradients_contribution(form, ∇N_X, P; dof_start = 3)
+end
+
+function test_element_contributions()
+  _test_element_contributions(PlaneStrain(), Val(4), Val(2))
+  _test_element_contributions(ThreeDimensional(), Val(8), Val(3))
+  test_coupled_element_contributions()
+end
+
 @testset "Assemblers" begin
   # custom math kernel tests
   test_sparse_matrix_gpu_trace()
+  test_element_storage_wrappers()
+  test_map_interpolants()
+  test_element_contributions()
 
   # mechanics tests
   bc_func, mesh, physics, props, times, u = _assembler_helper_mechanics()

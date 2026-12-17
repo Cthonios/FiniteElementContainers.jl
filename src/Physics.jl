@@ -36,6 +36,9 @@ per quadrature point for the quadrature-point assemblies (`assemble_scalar!`,
 `assemble_quadrature_quantity!`).  This is the path for formulations in which
 the quadrature points of an element are coupled, such as a volumetric strain
 projected over the element.
+
+The in-place kernels (`residual!`, `stiffness!`, ...) are always called once
+per element, so they do not depend on the granularity.
 """
 assembly_granularity(::AbstractPhysics) = ByQuadraturePoint()
 
