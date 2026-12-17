@@ -494,6 +494,8 @@ _num_nodes(c::Union{GradientsAndGradientsContribution, GradientsAndValuesContrib
 end
 
 # fourth order tangents through S_iJ = Σ_L A_iJkL ∂N_b/∂X_L for each (b, k)
+# NOTE a type held in a local, e.g. TS, must not be captured by a closure. It is
+# stored as a DataType, which is a dynamic dispatch on older versions of julia.
 @inline function _accumulate!(
   K_el::ElementMatrix{T1, S, NDOF}, c::GradientsAndGradientsContribution{ND, NF, NN, L, T, V}, op
 ) where {T1, S, NDOF, ND, NF, NN, L, T, V <: Tensors.AbstractTensor{4}}
@@ -504,7 +506,7 @@ end
     for k in 1:ND
       S_bk = SMatrix{ND, ND, TS, ND * ND}(ntuple(Val(ND * ND)) do m
         i, J = (m - 1) % ND + 1, (m - 1) ÷ ND + 1
-        val = zero(TS)
+        val = zero(promote_type(T, eltype(A)))
         for Lc in 1:ND
           val += @inbounds A[i, J, k, Lc] * ∇N_X[b, Lc]
         end
@@ -594,14 +596,14 @@ end
   TS = promote_type(T, eltype(A), T2)
   H = SMatrix{ND, ND, TS, ND * ND}(ntuple(Val(ND * ND)) do m
     k, Lc = (m - 1) % ND + 1, (m - 1) ÷ ND + 1
-    val = zero(TS)
+    val = zero(promote_type(T, T2))
     for b in 1:NN
       val += @inbounds v[NF * (b - 1) + col_offset + k] * ∇N_X[b, Lc]
     end
     val
   end)
   σ = Tensor{2, 3, TS, 9}((i, J) -> begin
-    val = zero(TS)
+    val = zero(promote_type(eltype(A), eltype(H)))
     if i <= ND && J <= ND
       for Lc in 1:ND
         for k in 1:ND
