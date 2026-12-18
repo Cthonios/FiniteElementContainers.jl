@@ -1,43 +1,19 @@
 module PartitionedArraysExt
 
-# TODO make Exodus an unnecessary import
 import FiniteElementContainers as FEC
 using DocStringExtensions
 using Exodus
 using FiniteElementContainers
 using Krylov
 using PartitionedArrays
+using SparseArrays: nonzeros
 
 #######################################################################
-# Helper methods for setup
+# Mesh stuff
 #######################################################################
-# NOTE dof_to_unknown returns -1 when the dof 
-# TODO doesn't suport PeriodicBCs
-function _create_field_to_unknown(n_total_fields, dirichlet_dofs)
-	unknown_to_field = Vector{eltype(dirichlet_dofs)}(undef, n_total_fields - length(dirichlet_dofs))
-	ids = 1:n_total_fields
-    n = 1
-    for field_id in ids
-        if !insorted(field_id, dirichlet_dofs)
-            unknown_to_field[n] = field_id
-            n += 1
-        end
-    end
-    field_to_unknown = Dict([(x, y) for (x, y) in zip(unknown_to_field, 1:length(unknown_to_field))])
-
-	for dof in dirichlet_dofs
-		field_to_unknown[dof] = FEC.DIRICHLET_DOF
-	end
-
-	new_field_to_unknown = Vector{Int}(undef, length(field_to_unknown))
-	for field_id in 1:n_total_fields
-		new_field_to_unknown[field_id] = field_to_unknown[field_id]
-	end
-	return new_field_to_unknown, unknown_to_field
-end
-
 """
-$(TYPEDEF)
+$(TYPEDSIGNATURES)
+Runs ```decomp``` on the main rank and waits for all ranks.
 """
 function distribute_mesh(file_name::String, n_ranks::Int, ranks)
 	map_main(ranks) do rank
@@ -49,40 +25,28 @@ function distribute_mesh(file_name::String, n_ranks::Int, ranks)
 	return nothing
 end
 
-# TODO need to adjust for problems with more than one dof
-# TODO should this only run on rank 1 and then distribute?
-function global_colorings(file_name, n_dofs, n_ranks)
-	_, global_nodes_to_colors = Exodus.collect_global_element_and_node_numberings(file_name, n_ranks)
-	global_dofs = reshape(1:n_dofs * length(global_nodes_to_colors), n_dofs, length(global_nodes_to_colors))
-	global_dofs_to_colors = similar(global_dofs)
-	for dof in 1:n_dofs
-		global_dofs_to_colors[dof, :] .= global_nodes_to_colors
-	end
-	global_dofs_to_colors = global_dofs_to_colors |> vec
-
-	return global_dofs_to_colors
+function _local_mesh_file(file_name::String, num_ranks::Integer, rank::Integer)
+	pad = Exodus.exodus_pad(Int32(num_ranks))
+	return file_name * ".$num_ranks" * ".$(lpad(rank - 1, pad, '0'))"
 end
 
-#######################################################################
-# Mesh stuff
-#######################################################################
 struct PUnstructuredMesh{M, R}
 	mesh::M
+	mesh_file::String
 	num_ranks::Int
 	ranks::R
 end
 
 function FEC.UnstructuredMesh(file_name::String, num_ranks, rank::I) where I <: Integer
-	file_name = file_name * ".$num_ranks" * ".$(lpad(rank - 1, Exodus.exodus_pad(num_ranks |> Int32), '0'))"
-	return UnstructuredMesh(file_name)
+	return UnstructuredMesh(_local_mesh_file(file_name, num_ranks, rank))
 end
 
 function FEC.UnstructuredMesh(mesh_file::String, num_ranks::Int, ranks::AbstractArray{<:Integer, 1})
 	distribute_mesh(mesh_file, num_ranks, ranks)
 	mesh = map(ranks) do rank
-		UnstructuredMesh(mesh_file, num_ranks, rank)
+		UnstructuredMesh(_local_mesh_file(mesh_file, num_ranks, rank))
 	end
-	return PUnstructuredMesh(mesh, num_ranks, ranks)
+	return PUnstructuredMesh(mesh, mesh_file, num_ranks, ranks)
 end
 
 #######################################################################
@@ -104,73 +68,66 @@ function FEC.FunctionSpace(mesh::PUnstructuredMesh, field_type, interp_type; kwa
 	return PFunctionSpace(mesh, field_type, interp_type; kwargs...)
 end
 
+const PFunction = FEC.AbstractFunction{<:PFunctionSpace}
+
+function FEC.VectorFunction(fspace::PFunctionSpace, sym::String)
+	n_dims = map(fs -> size(fs.coords, 1), fspace.fspace) |> PartitionedArrays.getany
+	syms = ntuple(i -> sym * ("_x", "_y", "_z")[i], n_dims)
+	return VectorFunction(fspace, syms)
+end
+
+# rebuild a distributed function on a rank-local function space
+_local_function(u::ScalarFunction, fspace) = ScalarFunction(fspace, only(names(u)))
+_local_function(u::FEC.AbstractFunction, fspace) = Base.typename(typeof(u)).wrapper(fspace, names(u))
+
+#######################################################################
+# Ownership
+#######################################################################
+# Each shared node is owned by the highest rank that touches it.
+# Computed through a uniform "directory" partition of the global node ids
+# so every rank only handles O(local) data.
+function _node_owners(ranks, node_gids)
+	n_nodes = reduction(max, map(x -> maximum(x; init = 0), node_gids); destination = :all, init = 0) |> PartitionedArrays.getany
+	directory = uniform_partition(ranks, n_nodes)
+	gid_owners = find_owner(directory, node_gids)
+	touched = map(union_ghost, directory, node_gids, gid_owners)
+
+	touching_rank = pfill(Int32(0), touched)
+	map(local_values(touching_rank), touched, node_gids, ranks) do vals, indices, gids, rank
+		gtl = global_to_local(indices)
+		for g in gids
+			vals[gtl[g]] = rank
+		end
+	end
+	assemble!(max, touching_rank) |> wait
+	consistent!(touching_rank) |> wait
+
+	return map(local_values(touching_rank), touched, node_gids) do vals, indices, gids
+		gtl = global_to_local(indices)
+		return Int32[vals[gtl[g]] for g in gids]
+	end, n_nodes
+end
+
 #######################################################################
 # DofManager stuff
 #######################################################################
-abstract type AbstractPartition{
-	I <: Integer,
-	V <: AbstractVector{I},
-	P <: AbstractVector{<:AbstractLocalIndices}
-} end
-
-struct FieldPartition{
-	I,
-	V,
-	P <: AbstractVector{LocalIndices}
-} <: AbstractPartition{I, V, P}
-	colors::V
-	parts::P
-
-	function FieldPartition(
-		colors::V, parts::P
-	) where {V <: AbstractVector{<:Integer}, P <: AbstractVector{LocalIndices}}
-		new{eltype(colors), V, P}(colors, parts)
-	end
-end
-
-struct SolutionPartition{
-	I,
-	V,
-	P <: AbstractVector{OwnAndGhostIndices{V}}
-} <: AbstractPartition{I, V, P}
-	colors::V
-	parts::P
-
-	function SolutionPartition(
-		colors::V, parts::P
-	) where {V <: AbstractVector{<:Integer}, P <: AbstractVector{OwnAndGhostIndices{V}}}
-		new{eltype(colors), V, P}(colors, parts)
-	end
-end
-
-struct PDofManager{
-	I <: Integer,
-	V <: AbstractVector{I},
-	L <: AbstractVector{LocalIndices},
-	O <: AbstractVector{OwnAndGhostIndices{V}},
-	D,
-	R,
-	Var
-}
-	field_partition::FieldPartition{I, V, L}
-	solution_partition::SolutionPartition{I, V, O}
-	field_to_solution::V
-	solution_to_field::V
+struct PDofManager{FP, SP, FU, OU, D, R, Var}
+	field_partition::FP
+	solution_partition::SP
+	field_to_unknown::FU
+	own_unknown_to_field::OU
 	local_dof_managers::D
 	ranks::R
 	var::Var
 end
 
-
 function FEC.create_field(dof::PDofManager)
-	local_fields = map(dof.local_dof_managers) do dof_local
-		return create_field(dof_local)
-	end
-	return PVector(local_fields, dof.field_partition.parts)
+	local_fields = map(create_field, dof.local_dof_managers)
+	return PVector(local_fields, dof.field_partition)
 end
 
 function FEC.create_unknowns(dof::PDofManager)
-	return pzeros(dof.solution_partition.parts)
+	return pzeros(dof.solution_partition)
 end
 
 function FEC.function_space(dof::PDofManager)
@@ -178,349 +135,533 @@ function FEC.function_space(dof::PDofManager)
 end
 
 function FEC.update_field_unknowns!(U::PVector, dof::PDofManager, Uu::PVector)
-	map(
-		partition(U), dof.field_partition.parts,
-		partition(Uu), dof.solution_partition.parts,
-		dof.ranks
-	) do U_local, field_part, Uu_local, solution_part, rank
-		field_gids   = local_to_global(field_part)
-		owners       = local_to_owner(field_part)
-		solution_gtl = global_to_local(solution_part)
-
-		# putting dof in fec_foreach might not be gpu safe...
-		FiniteElementContainers.fec_foreach(field_gids) do i
-			if owners[i] == rank
-				field_id = field_gids[i]
-				solution_id = dof.field_to_solution[field_id]
-				if solution_id > 0
-					U_local[i] = Uu_local[solution_gtl[solution_id]]
-				end
-			end
+	map(partition(U), own_values(Uu), dof.own_unknown_to_field) do U_local, Uu_own, own_to_field
+		for k in eachindex(own_to_field)
+			U_local[own_to_field[k]] = Uu_own[k]
 		end
 	end
-
-    return nothing
+	consistent!(U) |> wait
+	return nothing
 end
 
-# public API
-# bad piracy at the moment...
-# eventually we should have DofManager capture all
-# this behavior
+"""
+$(TYPEDSIGNATURES)
+Distributed dof manager. Each field dof is owned by the rank owning its node,
+and only that rank decides whether the dof is an unknown, so the global
+unknown numbering is consistent across ranks. Unknowns are numbered
+contiguously per rank.
+"""
 function FEC.DofManager(
-	u::FEC.AbstractFunction,
-	dbcs::Vector{DirichletBC},
-	pbcs::Vector{PeriodicBC},
-	mesh_file
+	u::PFunction,
+	dbcs::AbstractVector{<:DirichletBC},
+	pbcs::AbstractVector{<:PeriodicBC} = PeriodicBC[]
 )
-	num_dofs = num_fields(u)
-	num_ranks = u.fspace.mesh.num_ranks
-	ranks = u.fspace.mesh.ranks
-	var_names = names(u)
+	isempty(pbcs) || throw(ArgumentError(
+		"PeriodicBCs are not yet supported by PartitionedArraysExt"
+	))
 
-	# get colorings
-	fields_to_colors = global_colorings(mesh_file, num_dofs, num_ranks)
-
-	# create field partition (slightly more difficult)
-	num_nodes_global = length(fields_to_colors) ÷ num_dofs
-	ids = reshape(1:length(fields_to_colors), num_dofs, num_nodes_global)
-
-	# field_parts = map(mesh, ranks) do mesh_local, rank
+	ND = num_fields(u)
 	mesh = u.fspace.mesh
-	field_parts = map(mesh.mesh, ranks) do mesh_local, rank
-		field_id_map = ids[:, mesh_local.node_id_map] |> vec
-		field_to_owner = map(x -> fields_to_colors[x], field_id_map)
-		LocalIndices(length(fields_to_colors), rank, field_id_map, field_to_owner)
-	end
-	field_parts = FieldPartition(fields_to_colors, field_parts)
+	ranks = mesh.ranks
 
-	# create solution partition
+	node_gids = map(m -> Int.(m.node_id_map), mesh.mesh)
+	node_owners, n_nodes = _node_owners(ranks, node_gids)
 
-	# below is attempt to use communication to get all dirichlet dofs so
-	# we don't need to read in teh whole mesh
-	# need to collect dirichlet dofs in global numbering
-	# dirichlet_dofs = map(field_parts, u.fspace, mesh) do field_part, fspace, mesh_local
-	# 	u_local = eval(typeof(u).name.name){typeof(fspace)}(fspace, var_names)
-	# 	dof_local = DofManager(u_local)
-	# 	dbcs_local = DirichletBCs(mesh_local, dof_local, dbcs)
-	# 	dirichlet_dofs_local = FiniteElementContainers.dirichlet_dofs(dbcs_local)
-	# 	ltg = local_to_global(field_part)
-	# 	dirichlet_dofs_global = ltg[dirichlet_dofs_local]
-	# 	return dirichlet_dofs_global
-	# end
-
-	# collect local dof managers and set them up with appropriate local
-	# dirichlet bcs
-	local_dof_managers = map(u.fspace.fspace, mesh.mesh) do fspace, mesh_local
-		u_local = eval(typeof(u).name.name){typeof(fspace)}(fspace, var_names)
-		dof_local = DofManager(u_local; use_condensed = true)
-		dbcs_local = DirichletBCs(mesh_local, dof_local, dbcs)
-		pbcs_local = PeriodicBCs(mesh_local, dof_local, pbcs)
-		dirichlet_dofs_local = FiniteElementContainers.dirichlet_dofs(dbcs_local)
-		pbc_side_a_dofs, pbc_side_b_dofs = FiniteElementContainers.periodic_dofs(pbcs_local)
-		update_dofs!(dof_local, dirichlet_dofs_local, pbc_side_a_dofs, pbc_side_b_dofs)
-		return dof_local
+	field_partition = map(ranks, node_gids, node_owners) do rank, gids, owners
+		field_gids = vec([ND * (g - 1) + d for d in 1:ND, g in gids])
+		field_owners = repeat(owners; inner = ND)
+		return LocalIndices(ND * n_nodes, rank, field_gids, field_owners)
 	end
 
-	# slow approach for now
-	serial_mesh = UnstructuredMesh(mesh_file)
-	serial_V = FunctionSpace(serial_mesh, H1Field, Lagrange)
-	serial_u = eval(typeof(u).name.name){typeof(serial_V)}(serial_V, var_names)
-	serial_dof = DofManager(serial_u)
-	serial_dbcs = DirichletBCs(serial_mesh, serial_dof, dbcs)
-	serial_pbcs = PeriodicBCs(serial_mesh, serial_dof, pbcs)
-	dirichlet_dofs = FEC.dirichlet_dofs(serial_dbcs)
-	_, periodic_side_b_dofs = FEC.periodic_dofs(serial_pbcs)
-	constrained_dofs = union(dirichlet_dofs, periodic_side_b_dofs) |> sort |> unique
-
-	# TODO need to cleanup up and finish everthing below
-	unknowns_to_colors = copy(fields_to_colors)
-	deleteat!(unknowns_to_colors, constrained_dofs)
-
-	solution_parts = partition_from_color(ranks, unknowns_to_colors)
-	solution_parts = SolutionPartition(unknowns_to_colors, solution_parts)
-
-	# finally create the maps from field to solution and back
-	field_to_unknown, unknown_to_field = _create_field_to_unknown(
-		length(fields_to_colors), dirichlet_dofs
+	local_dof_managers, dirichlet_dofs = tuple_of_arrays(
+		map(u.fspace.fspace, mesh.mesh) do fspace, mesh_local
+			dof_local = DofManager(_local_function(u, fspace); use_condensed = true)
+			ddofs = FEC.dirichlet_dofs(DirichletBCs(mesh_local, dof_local, dbcs))
+			return dof_local, sort(ddofs)
+		end
 	)
+
+	own_unknown_to_field = map(ranks, field_partition, dirichlet_dofs) do rank, indices, ddofs
+		owners = local_to_owner(indices)
+		return [i for i in eachindex(owners) if owners[i] == rank && !insorted(i, ddofs)]
+	end
+
+	n_own = map(length, own_unknown_to_field)
+	n_unknowns = reduction(+, n_own; destination = :all, init = 0) |> PartitionedArrays.getany
+	solution_partition = variable_partition(n_own, n_unknowns)
+
+	f2u_vector = pfill(FEC.DIRICHLET_DOF, field_partition)
+	map(local_values(f2u_vector), own_unknown_to_field, solution_partition) do f2u, own_to_field, indices
+		own_gids = own_to_global(indices)
+		for k in eachindex(own_to_field)
+			f2u[own_to_field[k]] = own_gids[k]
+		end
+	end
+	consistent!(f2u_vector) |> wait
+	field_to_unknown = local_values(f2u_vector)
+
+	# local dof managers agree with the owner's view of constrained dofs
+	map(local_dof_managers, field_to_unknown) do dof_local, f2u
+		ddofs = findall(==(FEC.DIRICHLET_DOF), f2u)
+		update_dofs!(dof_local, ddofs, Int[], Int[])
+	end
+
 	return PDofManager(
-		field_parts, solution_parts,
-		field_to_unknown, unknown_to_field,
+		field_partition, solution_partition,
+		field_to_unknown, own_unknown_to_field,
 		local_dof_managers, ranks, u
 	)
+end
+
+# mesh file is now carried by the distributed mesh
+function FEC.DofManager(
+	u::PFunction,
+	dbcs::AbstractVector{<:DirichletBC},
+	pbcs::AbstractVector{<:PeriodicBC},
+	::String
+)
+	return DofManager(u, dbcs, pbcs)
 end
 
 #######################################################################
 # Assembler stuff
 #######################################################################
-struct PSparseMatrixPattern{
-	D,
-	T,
-	I1 <: AbstractVector{T},
-	I2 <: AbstractVector
-}
-	dof::D
-	Is::I1
-	Js::I1
-	block_start_indices::I2
-	block_el_level_sizes::I2
-	unknown_dofs::I1
-end
-
-function PSparseMatrixPattern(dof::PDofManager)
-	(; field_partition, field_to_solution) = dof
-
-	Is, Js, block_start_indices, block_el_level_sizes, unknown_dofs =
-		tuple_of_arrays(map(field_partition.parts, dof.var.fspace.fspace, dof.local_dof_managers) do field_part, fspace, local_dof
-		# setup
-		num_blocks = FiniteElementContainers.num_blocks(fspace)
-		Is = Int[]
-		Js = Int[]
-		unknown_dofs = Int[]
-		block_start_indices = Vector{Int}(undef, num_blocks)
-		block_el_level_sizes = Vector{Int}(undef, num_blocks)
-
-		# loop over blocks/elements
-		n = 0
-		field_ltg = local_to_global(field_part)
-		dirichlet_dofs = field_ltg[local_dof.dirichlet_dofs]
-		dirichlet_dofs = sort(dirichlet_dofs)
-		for b in 1:num_blocks
-			block_local_conns = connectivity(fspace.elem_conns, b)
-			block_global_conns = field_ltg[block_local_conns]
-			block_start_indices[b] = n + 1
-			block_el_level_sizes[b] = size(block_local_conns, 1) * size(block_local_conns, 1)
-			for e in axes(block_global_conns, 2)
-				for i in axes(block_global_conns, 1)
-					for j in axes(block_global_conns, 1)
-						n += 1
-						gi = block_global_conns[i, e]
-						gj = block_global_conns[j, e]
-
-						if !insorted(gi, dirichlet_dofs) &&
-						   !insorted(gj, dirichlet_dofs)
-
-							push!(Is, field_to_solution[gi])
-							push!(Js, field_to_solution[gj])
-							push!(unknown_dofs, n)
-						end
-					end
-				end
-			end
-		end
-		return Is, Js, block_start_indices, block_el_level_sizes, unknown_dofs
-	end)
-	return PSparseMatrixPattern(dof, Is, Js, block_start_indices, block_el_level_sizes, unknown_dofs)
-end
-
-function PartitionedArrays.psparse(pattern::PSparseMatrixPattern, vals)
-	# parts = pattern.parts.unknown_parts
-	parts = pattern.dof.solution_partition.parts
-	vals = map(pattern.unknown_dofs, vals) do dofs, val
-		val[dofs]
-	end
-	return psparse(pattern.Is, pattern.Js, vals, parts, parts)
-end
-
-struct PSparseVectorPattern{
-	D,
-	T,
-	I1 <: AbstractVector{T},
-	I2 <: AbstractVector
-}
-	dof::D
-	Is::I1
-	block_start_indices::I2
-	block_el_level_sizes::I2
-	unknown_dofs::I1
-end
-
-function PSparseVectorPattern(dof::PDofManager)
-	(; field_partition, field_to_solution) = dof
-
-	Is, block_start_indices, block_el_level_sizes, unknown_dofs = 
-		tuple_of_arrays(map(field_partition.parts, dof.var.fspace.fspace, dof.local_dof_managers) do field_part, fspace, local_dof
-		# setup
-		num_blocks = FiniteElementContainers.num_blocks(fspace)
-		Is = Int[]
-		unknown_dofs = Int[]
-		block_start_indices = Vector{Int}(undef, num_blocks)
-		block_el_level_sizes = Vector{Int}(undef, num_blocks)
-
-		# loop over blocks/elements
-		n = 0
-		field_ltg = local_to_global(field_part)
-		dirichlet_dofs = field_ltg[local_dof.dirichlet_dofs]
-		dirichlet_dofs = sort(dirichlet_dofs)
-		for b in 1:num_blocks
-			block_local_conns = connectivity(fspace.elem_conns, b)
-			block_global_conns = field_ltg[block_local_conns]
-			block_start_indices[b] = n + 1
-			block_el_level_sizes[b] = size(block_local_conns, 1)
-			for e in axes(block_global_conns, 2)
-				for i in axes(block_global_conns, 1)
+# element dof ordering matches the serial assemblers, node-major with
+# field components fastest, and K_el is stored column-major
+function _matrix_entries(fspace, field_to_unknown, ND)
+	Is, Js, entries = Int[], Int[], Int[]
+	n = 0
+	for b in 1:FEC.num_blocks(fspace)
+		conns = connectivity(fspace, b)
+		n_el_dofs = ND * size(conns, 1)
+		el_unknowns = Vector{Int}(undef, n_el_dofs)
+		for e in axes(conns, 2)
+			_element_unknowns!(el_unknowns, conns, e, field_to_unknown, ND)
+			for j in 1:n_el_dofs
+				gj = el_unknowns[j]
+				for i in 1:n_el_dofs
 					n += 1
-					gi = block_global_conns[i, e]
-					if !insorted(gi, dirichlet_dofs)
-						push!(Is, field_to_solution[gi])
-						push!(unknown_dofs, n)
+					gi = el_unknowns[i]
+					if gi > 0 && gj > 0
+						push!(Is, gi)
+						push!(Js, gj)
+						push!(entries, n)
 					end
 				end
 			end
 		end
-		return Is, block_start_indices, block_el_level_sizes, unknown_dofs
-	end)
+	end
+	return Is, Js, entries
+end
 
-	return PSparseVectorPattern(
-		dof,
-		Is, block_start_indices,
-		block_el_level_sizes, unknown_dofs
+function _element_unknowns!(el_unknowns, conns, e, field_to_unknown, ND)
+	for n in axes(conns, 1), d in 1:ND
+		el_unknowns[ND * (n - 1) + d] = field_to_unknown[ND * (conns[n, e] - 1) + d]
+	end
+	return nothing
+end
+
+#######################################################################
+# Ghost exchange
+#######################################################################
+_parts(a::DebugArray) = a.items
+_parts(a::AbstractArray) = a
+
+# f over the parts held by this process, unlike Base.foreach over
+# several arrays this does not allocate
+@inline function _foreach_part(f::F, args::Vararg{MPIArray, N}) where {F, N}
+	f(map(a -> a.item, args)...)
+	return nothing
+end
+
+@inline function _foreach_part(f::F, args::Vararg{Any, N}) where {F, N}
+	parts = map(_parts, args)
+	for i in eachindex(first(parts))
+		f(map(p -> p[i], parts)...)
+	end
+	return nothing
+end
+
+# permutation sorting items by owner, the owners and the start of each group
+function _group_by_owner(owners)
+	perm = sortperm(owners)
+	neighbors = Int32[]
+	ptrs = Int32[1]
+	for (k, p) in enumerate(perm)
+		if isempty(neighbors) || owners[p] != neighbors[end]
+			isempty(neighbors) || push!(ptrs, k)
+			push!(neighbors, owners[p])
+		end
+	end
+	isempty(perm) || push!(ptrs, length(perm) + 1)
+	return perm, neighbors, ptrs
+end
+
+# values sent to the ranks that own them, grouped by rank, through
+# buffers that are allocated once
+struct GhostExchange{G, B, S}
+	graph::G
+	buffer_snd::B
+	buffer_rcv::B
+	setup::S
+end
+
+function GhostExchange(snd_ids, snd_ptrs)
+	graph = ExchangeGraph(snd_ids)
+	buffer_snd = map(ptrs -> JaggedArray(zeros(Float64, ptrs[end] - 1), ptrs), snd_ptrs)
+	buffer_rcv = PartitionedArrays.allocate_exchange(buffer_snd, graph)
+	setup = _ghost_exchange_setup(buffer_rcv, buffer_snd, graph)
+	return GhostExchange(graph, buffer_snd, buffer_rcv, setup)
+end
+
+# setup only, sends per slot keys along the same graph as the values
+function _exchange_keys(ex::GhostExchange, keys, snd_ptrs)
+	return exchange(map(JaggedArray, keys, snd_ptrs), ex.graph) |> fetch
+end
+
+# in memory parts, the position of rank r in the send list of each rank it receives from
+function _ghost_exchange_setup(rcv, snd, graph)
+	snd_ids, rcv_ids = _parts(graph.snd), _parts(graph.rcv)
+	return [Int[findfirst(==(r), snd_ids[q]) for q in rcv_ids[r]] for r in eachindex(rcv_ids)]
+end
+
+function _ghost_exchange_setup(rcv::MPIArray, snd::MPIArray, graph)
+	return PartitionedArrays.setup_exchange(rcv, snd, graph)
+end
+
+_ghost_exchange!(ex::GhostExchange) = _ghost_exchange!(ex.buffer_rcv, ex.buffer_snd, ex.graph, ex.setup)
+
+function _ghost_exchange!(rcv, snd, graph, setup)
+	rcv_parts, snd_parts, rcv_ids = _parts(rcv), _parts(snd), _parts(graph.rcv)
+	for r in eachindex(rcv_parts)
+		rcv_r = rcv_parts[r]
+		src = setup[r]
+		for i in eachindex(src)
+			snd_q = snd_parts[rcv_ids[r][i]]
+			offset_rcv = rcv_r.ptrs[i] - 1
+			offset_snd = snd_q.ptrs[src[i]] - 1
+			for k in 1:(rcv_r.ptrs[i + 1] - rcv_r.ptrs[i])
+				rcv_r.data[offset_rcv + k] = snd_q.data[offset_snd + k]
+			end
+		end
+	end
+	return nothing
+end
+
+# MPI message tag for the ghost exchange below. MPI matches a receive to a
+# send by communicator, source rank and tag. These messages share the
+# communicator of PartitionedArrays, whose own exchanges use tag 0 and may
+# still be in flight (e.g. an un-waited consistent!), so a distinct tag keeps
+# them from matching ours. The value is arbitrary, it only needs to differ
+# from 0 and stay below the MPI guaranteed upper bound of 32767.
+# PartitionedArrays also cycles through tags 1:tag_ub when discovering
+# neighbors at setup, but those messages never overlap with ours because
+# _ghost_exchange! completes with Waitall before returning. If the exchange
+# is ever made non-blocking, use a duplicated communicator instead.
+const GHOST_ASSEMBLY_TAG = 20549
+
+function _ghost_exchange!(rcv::MPIArray, snd::MPIArray, graph, req_all)
+	MPI = PartitionedArrays.MPI
+	comm = graph.rcv.comm
+	rcv_data, snd_data = rcv.item, snd.item
+	n_req = 0
+	GC.@preserve rcv_data snd_data begin
+		for (i, q) in enumerate(graph.rcv.item)
+			n_req += 1
+			buf = view(rcv_data.data, rcv_data.ptrs[i]:(rcv_data.ptrs[i + 1] - 1))
+			MPI.Irecv!(buf, comm, req_all[n_req]; source = q - 1, tag = GHOST_ASSEMBLY_TAG)
+		end
+		for (i, q) in enumerate(graph.snd.item)
+			n_req += 1
+			buf = view(snd_data.data, snd_data.ptrs[i]:(snd_data.ptrs[i + 1] - 1))
+			MPI.Isend(buf, comm, req_all[n_req]; dest = q - 1, tag = GHOST_ASSEMBLY_TAG)
+		end
+		MPI.Waitall(req_all)
+	end
+	return nothing
+end
+
+# vals_dst[dst[k]] += vals_src[src[k]]
+struct ScatterAdd
+	src::Vector{Int}
+	dst::Vector{Int}
+end
+
+ScatterAdd() = ScatterAdd(Int[], Int[])
+
+@inline function _scatter_add!(vals_dst, vals_src, s::ScatterAdd)
+	@inbounds for k in eachindex(s.src, s.dst)
+		vals_dst[s.dst[k]] += vals_src[s.src[k]]
+	end
+	return nothing
+end
+
+function Base.push!(s::ScatterAdd, src::Int, dst::Int)
+	push!(s.src, src)
+	push!(s.dst, dst)
+	return s
+end
+
+#######################################################################
+# Residual assembly
+#######################################################################
+# owned unknowns are copied from the local field residual, partial sums on
+# ghost dofs are sent to their owners
+struct ResidualPlan{I, E}
+	snd_field::I
+	rcv_own::I
+	exchange::E
+end
+
+function ResidualPlan(field_to_unknown, solution_partition)
+	ghost_fields, ghost_gids = tuple_of_arrays(
+		map(field_to_unknown, solution_partition) do f2u, indices
+			gto = global_to_own(indices)
+			ids = [i for i in eachindex(f2u) if f2u[i] > 0 && gto[f2u[i]] == 0]
+			return ids, f2u[ids]
+		end
+	)
+	owners = find_owner(solution_partition, ghost_gids)
+	snd_ids, snd_ptrs, snd_field, snd_gids = tuple_of_arrays(
+		map(ghost_fields, ghost_gids, owners) do fields, gids, ranks
+			perm, neighbors, ptrs = _group_by_owner(ranks)
+			return neighbors, ptrs, fields[perm], gids[perm]
+		end
+	)
+	ex = GhostExchange(snd_ids, snd_ptrs)
+	rcv_gids = _exchange_keys(ex, snd_gids, snd_ptrs)
+	rcv_own = map(rcv_gids, solution_partition) do gids, indices
+		gto = global_to_own(indices)
+		return Int[gto[g] for g in gids.data]
+	end
+	return ResidualPlan(snd_field, rcv_own, ex)
+end
+
+function _pack_residual!(R_own, local_asm, own_to_field, snd_field, buffer_snd)
+	storage = local_asm.residual_storage
+	@inbounds for k in eachindex(own_to_field)
+		R_own[k] = storage[own_to_field[k]]
+	end
+	@inbounds for k in eachindex(snd_field)
+		buffer_snd.data[k] = storage[snd_field[k]]
+	end
+	return nothing
+end
+
+function _unpack_residual!(R_own, rcv_own, buffer_rcv)
+	@inbounds for k in eachindex(rcv_own)
+		R_own[rcv_own[k]] += buffer_rcv.data[k]
+	end
+	return nothing
+end
+
+#######################################################################
+# Stiffness assembly
+#######################################################################
+# Each element matrix entry is added straight into the nonzeros of the
+# owned rows of the assembled split matrix, or, for rows owned by another
+# rank, into a send slot shared by all entries with the same (row, col).
+struct LocalStiffnessPlan
+	own_own::ScatterAdd
+	own_ghost::ScatterAdd
+	snd::ScatterAdd
+	rcv_own_own::ScatterAdd
+	rcv_own_ghost::ScatterAdd
+end
+
+struct StiffnessPlan{L, E}
+	local_plans::L
+	exchange::E
+end
+
+function _owned_row_scatter!(own_own, own_ghost, K_local, rows, cols, src, I, J)
+	row_gto, col_gto, col_gth = global_to_own(rows), global_to_own(cols), global_to_ghost(cols)
+	i = row_gto[I]
+	j = col_gto[J]
+	if j > 0
+		push!(own_own, src, PartitionedArrays.nzindex(K_local.blocks.own_own, i, j))
+	else
+		push!(own_ghost, src, PartitionedArrays.nzindex(K_local.blocks.own_ghost, i, col_gth[J]))
+	end
+	return nothing
+end
+
+function StiffnessPlan(K, Is, Js, entries)
+	rows, cols = partition(axes(K, 1)), partition(axes(K, 2))
+
+	own_own, own_ghost, ghost = tuple_of_arrays(
+		map(partition(K), rows, cols, Is, Js, entries) do K_local, rows, cols, Is, Js, entries
+			oo, og, ghost_k = ScatterAdd(), ScatterAdd(), Int[]
+			row_gto = global_to_own(rows)
+			for k in eachindex(Is)
+				if row_gto[Is[k]] == 0
+					push!(ghost_k, k)
+				else
+					_owned_row_scatter!(oo, og, K_local, rows, cols, entries[k], Is[k], Js[k])
+				end
+			end
+			return oo, og, ghost_k
+		end
+	)
+
+	owners = find_owner(rows, map((Is, g) -> Is[g], Is, ghost))
+	snd_ids, snd_ptrs, snd, snd_I, snd_J = tuple_of_arrays(
+		map(ghost, owners, Is, Js, entries) do ghost_k, ranks, Is, Js, entries
+			perm, neighbors, groups = _group_by_owner(ranks)
+			snd_k, keys_I, keys_J, ptrs = ScatterAdd(), Int[], Int[], Int32[1]
+			for g in eachindex(neighbors)
+				slots = Dict{Tuple{Int, Int}, Int}()
+				for p in groups[g]:(groups[g + 1] - 1)
+					k = ghost_k[perm[p]]
+					slot = get!(slots, (Is[k], Js[k])) do
+						push!(keys_I, Is[k])
+						push!(keys_J, Js[k])
+						length(keys_I)
+					end
+					push!(snd_k, entries[k], slot)
+				end
+				push!(ptrs, length(keys_I) + 1)
+			end
+			return neighbors, ptrs, snd_k, keys_I, keys_J
+		end
+	)
+
+	ex = GhostExchange(snd_ids, snd_ptrs)
+	rcv_I = _exchange_keys(ex, snd_I, snd_ptrs)
+	rcv_J = _exchange_keys(ex, snd_J, snd_ptrs)
+	rcv_own_own, rcv_own_ghost = tuple_of_arrays(
+		map(partition(K), rows, cols, rcv_I, rcv_J) do K_local, rows, cols, I, J
+			oo, og = ScatterAdd(), ScatterAdd()
+			for p in eachindex(I.data)
+				_owned_row_scatter!(oo, og, K_local, rows, cols, p, I.data[p], J.data[p])
+			end
+			return oo, og
+		end
+	)
+
+	local_plans = map(LocalStiffnessPlan, own_own, own_ghost, snd, rcv_own_own, rcv_own_ghost)
+	return StiffnessPlan(local_plans, ex)
+end
+
+function _pack_stiffness!(K_local, local_asm, plan, buffer_snd)
+	storage = local_asm.stiffness_storage
+	nz_own_own = nonzeros(K_local.blocks.own_own)
+	nz_own_ghost = nonzeros(K_local.blocks.own_ghost)
+	fill!(nz_own_own, zero(eltype(nz_own_own)))
+	fill!(nz_own_ghost, zero(eltype(nz_own_ghost)))
+	fill!(buffer_snd.data, zero(eltype(buffer_snd.data)))
+	_scatter_add!(nz_own_own, storage, plan.own_own)
+	_scatter_add!(nz_own_ghost, storage, plan.own_ghost)
+	_scatter_add!(buffer_snd.data, storage, plan.snd)
+	return nothing
+end
+
+function _unpack_stiffness!(K_local, plan, buffer_rcv)
+	_scatter_add!(nonzeros(K_local.blocks.own_own), buffer_rcv.data, plan.rcv_own_own)
+	_scatter_add!(nonzeros(K_local.blocks.own_ghost), buffer_rcv.data, plan.rcv_own_ghost)
+	return nothing
+end
+
+#######################################################################
+# Assembler
+#######################################################################
+struct PSparseMatrixAssembler{A, D, K, KP, R, RO, RP}
+	local_assemblers::A
+	dof::D
+	stiffness::K
+	stiffness_plan::KP
+	residual::R
+	residual_own::RO
+	residual_plan::RP
+end
+
+"""
+$(TYPEDSIGNATURES)
+Distributed assembler. With ```use_inplace_methods = true``` the local
+assemblers call the in-place physics kernels (```residual!```, ```stiffness!```).
+"""
+function FEC.SparseMatrixAssembler(dof::PDofManager; use_inplace_methods::Bool = false)
+	ND = num_fields(dof.var)
+	local_assemblers = map(dof.local_dof_managers) do local_dof
+		SparseMatrixAssembler(local_dof; use_inplace_methods = use_inplace_methods)
+	end
+
+	Is, Js, entries = tuple_of_arrays(
+		map(dof.var.fspace.fspace, dof.field_to_unknown) do fspace, f2u
+			_matrix_entries(fspace, f2u, ND)
+		end
+	)
+	rows = dof.solution_partition
+	K = psparse(Is, Js, map(x -> zeros(Float64, length(x)), Is), rows, rows) |> fetch
+	stiffness_plan = StiffnessPlan(K, Is, Js, entries)
+
+	R = pzeros(partition(axes(K, 1)))
+	residual_plan = ResidualPlan(dof.field_to_unknown, dof.solution_partition)
+
+	return PSparseMatrixAssembler(
+		local_assemblers, dof,
+		K, stiffness_plan,
+		R, own_values(R), residual_plan
 	)
 end
 
-function FEC.create_unknowns(pattern::PSparseVectorPattern)
-	return create_unknowns(pattern.dof)
+function FEC._use_inplace_methods(asm::PSparseMatrixAssembler)
+	return FEC._use_inplace_methods(PartitionedArrays.getany(asm.local_assemblers))
 end
 
-function PartitionedArrays.pvector(pattern::PSparseVectorPattern, vals; reuse::Bool = false)
-	vals = map(pattern.unknown_dofs, vals) do dofs, val
-		val[dofs]
-	end
-	return pvector(pattern.Is, vals, pattern.dof.solution_partition.parts; reuse = reuse)
-end
-
-function PartitionedArrays.pzeros(pattern::PSparseVectorPattern)
-	return pzeros(pattern.dof.solution_partition.parts)
-end
-
-struct PSparseMatrixAssembler{
-	Assemblers,
-	MatPattern <: PSparseMatrixPattern,
-	VecPattern <: PSparseVectorPattern,
-	MapScratch <: AbstractVector{Nothing},
-	RV,
-	RC
-}
-	local_assemblers::Assemblers
-	matrix_pattern::MatPattern
-	vector_pattern::VecPattern
-	map_scratch::MapScratch
-	#
-	residual_vals::RV
-	residual_cache::RC
-end
-
-function FEC.assemble_stiffness!(asm::PSparseMatrixAssembler, func, u, p)
-	# @show @allocated partition(u)
-	# @time map!(asm.map_scratch, asm.local_assemblers) do 
-	# function _assemble_local!(local_asm, func, local_u, local_p)
-	# 	assemble_stiffness!(local_asm, func, local_u, local_p)
-	# end
-	# map!(
-	# 	_assemble_local!, asm.map_scratch, asm.local_assemblers,
-	# 	Iterators.repeated(func),
-	# 	# func,
-	# 	partition(u),
-	# 	p.local_parameters
-	# )
-	# map!(asm.map_scratch,)
-	map(asm.local_assemblers, partition(u), p.local_parameters) do local_asm, local_u, local_p
+function FEC.assemble_stiffness!(asm::PSparseMatrixAssembler, func::F, u, p) where F <: Function
+	_foreach_part(asm.local_assemblers, partition(u), p.local_parameters) do local_asm, local_u, local_p
 		assemble_stiffness!(local_asm, func, local_u, local_p)
 	end
+	return nothing
 end
 
-function FEC.assemble_vector!(asm::PSparseMatrixAssembler, func, u, p)
-	map(asm.local_assemblers, partition(u), p.local_parameters) do local_asm, local_u, local_p
+function FEC.assemble_vector!(asm::PSparseMatrixAssembler, func::F, u, p) where F <: Function
+	_foreach_part(asm.local_assemblers, partition(u), p.local_parameters) do local_asm, local_u, local_p
 		assemble_vector!(local_asm, func, local_u, local_p)
 	end
+	return nothing
 end
 
 function FEC.create_field(asm::PSparseMatrixAssembler)
-	return create_field(asm.vector_pattern.dof)
+	return create_field(asm.dof)
 end
 
 function FEC.create_unknowns(asm::PSparseMatrixAssembler)
-	return create_unknowns(asm.vector_pattern.dof)
+	return create_unknowns(asm.dof)
 end
 
+"""
+$(TYPEDSIGNATURES)
+Assembles the residual into a cached ```PVector``` which is returned.
+The same object is updated in place on every call.
+"""
 function FEC.residual(asm::PSparseMatrixAssembler)
-	vals = map(asm.local_assemblers) do local_asm
-		local_asm.residual_unknowns
-	end
-	return pvector(asm.vector_pattern, vals) |> fetch
-end
-
-function FEC.stiffness(asm::PSparseMatrixAssembler)
-	vals = map(asm.local_assemblers) do local_asm
-		local_asm.stiffness_storage
-	end
-	return psparse(asm.matrix_pattern, vals) |> fetch
-end
-
-# public constructor (type piracy)
-function FEC.SparseMatrixAssembler(dof::PDofManager)
-	local_assemblers = map(dof.local_dof_managers) do local_dof
-		SparseMatrixAssembler(local_dof; use_sparse_vector = true)
-	end
-	matrix_pattern = PSparseMatrixPattern(dof)
-	vector_pattern = PSparseVectorPattern(dof)
-	map_scratch = map(dof.local_dof_managers) do local_dof
-		nothing
-	end
-
-	# residual_vals, residual_cache = 
-	residual_temp = map(local_assemblers) do local_asm
-		local_asm.residual_unknowns
-	end
-	# residual_vals, residual_cache = pvector(vector_pattern, residual_temp, true) |> fetch
-	residual_vals, residual_cache = nothing, nothing
-
-	return PSparseMatrixAssembler(
-		local_assemblers,
-		matrix_pattern, vector_pattern,
-		map_scratch,
-		residual_vals, residual_cache
+	plan = asm.residual_plan
+	_foreach_part(
+		_pack_residual!, asm.residual_own, asm.local_assemblers,
+		asm.dof.own_unknown_to_field, plan.snd_field, plan.exchange.buffer_snd
 	)
+	_ghost_exchange!(plan.exchange)
+	_foreach_part(_unpack_residual!, asm.residual_own, plan.rcv_own, plan.exchange.buffer_rcv)
+	return asm.residual
+end
+
+"""
+$(TYPEDSIGNATURES)
+Assembles the stiffness into a cached ```PSparseMatrix``` which is returned.
+The same object is updated in place on every call.
+"""
+function FEC.stiffness(asm::PSparseMatrixAssembler)
+	plan = asm.stiffness_plan
+	K_parts = partition(asm.stiffness)
+	_foreach_part(
+		_pack_stiffness!, K_parts, asm.local_assemblers,
+		plan.local_plans, plan.exchange.buffer_snd
+	)
+	_ghost_exchange!(plan.exchange)
+	_foreach_part(_unpack_stiffness!, K_parts, plan.local_plans, plan.exchange.buffer_rcv)
+	return asm.stiffness
 end
 
 #######################################################################
@@ -537,11 +678,37 @@ function FEC.create_parameters(
 	props;
 	kwargs...
 )
-	# map over assemblers and what not 
 	local_parameters = map(mesh.mesh, asm.local_assemblers) do local_mesh, local_asm
 		create_parameters(local_mesh, local_asm, physics, props; kwargs...)
 	end
 	return PParameters(local_parameters)
+end
+
+function FEC.update_bc_values!(p::PParameters, asm::PSparseMatrixAssembler)
+	map(p.local_parameters, asm.local_assemblers) do local_p, local_asm
+		update_bc_values!(local_p, local_asm)
+	end
+	return nothing
+end
+
+function FEC.update_field_dirichlet_bcs!(U::PVector, p::PParameters)
+	map(partition(U), p.local_parameters) do U_local, local_p
+		update_field_dirichlet_bcs!(U_local, local_p.dirichlet_bcs)
+	end
+	consistent!(U) |> wait
+	return nothing
+end
+
+# Sides belong to the rank that owns their element, so each rank adds its own
+# sides into its local storage and the residual and stiffness plans send the
+# contributions on shared nodes to their owners.
+for f in (:assemble_vector_neumann_bc!, :assemble_vector_robin_bc!, :assemble_matrix_robin_bc!)
+	@eval function FEC.$f(asm::PSparseMatrixAssembler, u, p::PParameters)
+		_foreach_part(asm.local_assemblers, partition(u), p.local_parameters) do local_asm, local_u, local_p
+			FEC.$f(local_asm, local_u, local_p)
+		end
+		return nothing
+	end
 end
 
 #######################################################################
@@ -574,21 +741,20 @@ end
 #######################################################################
 struct PPostProcessor{P, R}
 	epu_on_close::Bool
-	num_ransk::Int
+	num_ranks::Int
 	output_file::String
 	pp::P
 	ranks::R
 end
 
 function FEC.close(pp::PPostProcessor)
-	map(pp.pp) do local_pp
-		close(local_pp)
-	end
+	map(close, pp.pp)
 	if pp.epu_on_close
+		PartitionedArrays.barrier(pp.ranks)
 		map_main(pp.ranks) do rank
-			num_ranks = pp.num_ransk
-			epu(pp.output_file * ".$(num_ranks).$(rank - 1)")
+			epu(pp.output_file * ".$(pp.num_ranks).$(rank - 1)")
 		end
+		PartitionedArrays.barrier(pp.ranks)
 	end
 	return nothing
 end
@@ -597,12 +763,14 @@ function FEC.write_field(pp::PPostProcessor, n::Int, names, u::PVector)
 	map(pp.pp, partition(u)) do pp_local, u_local
 		write_field(pp_local, n, names, u_local)
 	end
+	return nothing
 end
 
 function FEC.write_times(pp::PPostProcessor, n::Int, time::T) where T <: Number
 	map(pp.pp) do pp_local
 		write_times(pp_local, n, time)
 	end
+	return nothing
 end
 
 # public API (type piracy here)

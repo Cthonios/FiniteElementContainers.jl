@@ -182,91 +182,82 @@ One of the major responsibilities of the extension is maintaining the relationsh
 * local owned values,
 * ghost values.
 
-This is accomplished through several partition structures.
+All of this is computed with `O(local)` work and memory per rank. No rank reads the full mesh.
+
+---
+
+# Node Ownership
+
+`decomp` partitions **elements**, so nodes on a partition interface appear on several ranks. Each shared node is owned by the **highest rank that touches it**.
+
+The owners are found with a directory partition of the global node ids:
+
+```text
+1. every rank marks the global nodes it touches with its rank id
+2. assemble!(max, ...) sends the marks to the directory owner of each node
+3. consistent!(...) sends the maximum back to every rank touching the node
+```
+
+The global node ids come from the `node_id_map` of each decomposed file. They are indices into the nodes of the original (serial) mesh.
 
 ---
 
 # Field Partition
 
-## `FieldPartition`
-
-`FieldPartition` represents the distribution of the **complete finite element field**, including ghost values.
+The field partition represents the distribution of the **complete finite element field**, including ghost values.
 
 ```text
 Global DOFs
 
 1 2 3 4 5 6 7 8
 
-Rank 0
+Rank 1
 
 1 2 3 4 5
 
-Rank 1
+Rank 2
 
 4 5 6 7 8
 
       ghosts
 ```
 
-Each partition stores
+Field DOFs are numbered node-major with field components fastest, which matches the serial `DofManager`.
 
 ```text
-global numbering
-owner rank
-local numbering
+global field id = ND * (global node id - 1) + component
 ```
 
-using `LocalIndices` from `PartitionedArrays.jl`.
+Each field DOF has the same owner as its node. The partition is stored with `LocalIndices` from `PartitionedArrays.jl`.
 
 ---
 
 # Solution Partition
 
-## `SolutionPartition`
+The solution partition stores only **active unknowns**. Only the owner of a field DOF decides whether it is an unknown, so the numbering is consistent on every rank.
 
-`SolutionPartition` stores only **active unknowns**.
-
-Dirichlet DOFs are removed before partitioning.
-
-For example
+Each rank numbers its owned unknowns **contiguously**:
 
 ```text
-Field DOFs
-
-1 2 3 4 5 6 7
-
-Dirichlet
-
-2 6
-
-Unknowns
-
-1 3 4 5 7
+Rank 1 owns unknowns    1 … n₁
+Rank 2 owns unknowns    n₁ + 1 … n₁ + n₂
+...
 ```
 
-becomes
+This is built with `variable_partition`.
+
+Every rank stores a local map from its field DOFs (owned and ghost) to global unknown ids:
 
 ```text
-field id → unknown id
+local field dof → global unknown id
 
 1 → 1
 2 → -1
 3 → 2
-4 → 3
-5 → 4
-6 → -1
-7 → 5
+4 → 7    (ghost, owned by another rank)
 ```
 
-where `-1` indicates an eliminated Dirichlet degree of freedom.
-
-This mapping is created by
-
-```julia
-_create_field_to_unknown(...)
-```
-
-and is central to condensation of boundary conditions.
+where `-1` (`DIRICHLET_DOF`) marks an eliminated Dirichlet degree of freedom. Owners fill in the ids of their own DOFs, and `consistent!` sends them to the ghost copies.
 
 ---
 
@@ -276,21 +267,17 @@ The distributed degree-of-freedom manager stores
 
 * `field_partition`
 * `solution_partition`
-* `field_to_solution`
-* `solution_to_field`
+* `field_to_unknown`, per rank: local field DOF → global unknown id
+* `own_unknown_to_field`, per rank: owned unknown → local field DOF
 * `local_dof_managers`
 
-Its purpose is to bridge
+It is built with
 
-```text
-serial FEM numbering
+```julia
+dof = DofManager(u, dirichlet_bcs)
 ```
 
-and
-
-```text
-distributed Krylov numbering
-```
+`PeriodicBC`s are not supported yet and raise an `ArgumentError`.
 
 Each MPI process still owns a completely ordinary serial `DofManager`.
 
@@ -308,115 +295,22 @@ This is accomplished by
 update_field_unknowns!(U, dof, Uu)
 ```
 
-The algorithm is
-
-```text
-for each owned field DOF
-
-        global field id
-
-              │
-
-              ▼
-
-field_to_solution lookup
-
-              │
-
-              ▼
-
-global unknown id
-
-              │
-
-              ▼
-
-local unknown id
-
-              │
-
-              ▼
-
-copy value into field
-```
-
-Internally
+Each rank copies its owned unknowns into the corresponding field entries:
 
 ```julia
-solution_id = dof.field_to_solution[field_id]
-
-if solution_id > 0
-    U_local[i] = Uu_local[
-        solution_gtl[solution_id]
-    ]
+for k in eachindex(own_to_field)
+    U_local[own_to_field[k]] = Uu_own[k]
 end
 ```
 
-which skips Dirichlet nodes automatically.
+and `consistent!(U)` then updates the ghost entries, so elements on partition boundaries see current values.
 
----
+Dirichlet values are set with
 
-# Parallel Sparse Patterns
-
-Finite element assembly first produces element-level arrays.
-
-These must be scattered into distributed sparse matrices.
-
-The module constructs explicit insertion patterns.
-
-## `PSparseMatrixPattern`
-
-stores `(Is, Js)` corresponding to global matrix row and column indices.
-
-For every element
-
-```text
-      local stiffness
-
-      x x x
-      x x x
-      x x x
-
-            ↓
-
-global sparse entries
-
-(I1,J1)
-(I1,J2)
-(I1,J3)
-
-...
+```julia
+update_bc_values!(p, asm)
+update_field_dirichlet_bcs!(U, p)
 ```
-
-Dirichlet rows and columns are removed during construction.
-
----
-
-## `PSparseVectorPattern`
-
-Similarly,
-
-`PSparseVectorPattern`
-
-stores insertion locations for residual vectors.
-
-```text
-element residual
-
-r1
-r2
-r3
-
-      ↓
-
-global vector
-
-I1
-I2
-I3
-```
-
-again omitting constrained DOFs.
 
 ---
 
@@ -431,8 +325,9 @@ PSparseMatrixAssembler
 which contains
 
 * local assemblers
-* matrix pattern
-* vector pattern
+* the element storage index of every matrix entry that couples two unknowns
+* a cached `PSparseMatrix` and the plan used to add element matrices into it
+* a cached `PVector` and the plan used to send ghost residual contributions to their owners
 
 The local assemblers are simply ordinary serial `SparseMatrixAssembler`s.
 
@@ -456,43 +351,59 @@ end
 
 No MPI communication occurs during element integration.
 
-Communication occurs only when the distributed sparse matrix is constructed.
-
 ---
 
 # Distributed Sparse Matrix Construction
 
-Once local assembly is complete,
+The sparsity pattern of the distributed matrix is built once, when the assembler is created, with
+
+```julia
+psparse(I, J, V, rows, rows)
+```
+
+At the same time an assembly plan is computed for every element matrix entry that couples two unknowns:
+
+```text
+row owned by this rank      add into the nonzero of the own/own or own/ghost block
+
+row owned by another rank   add into a send slot shared by all entries
+                            with the same (row, col), send the slots to the
+                            owner, which adds them into its nonzeros
+```
+
+Each call to
 
 ```julia
 stiffness(asm)
 ```
 
-collects local storage arrays
+only zeroes the nonzeros, adds the element values through the plan and exchanges the send slots. It does not allocate.
 
-```julia
-vals = map(asm.local_assemblers) do local_asm
-    local_asm.stiffness_storage
-end
+---
+
+# Distributed Residual
+
+The residual is assembled from the local field residual of each rank:
+
+```text
+owned unknowns      R_own[k] = R_local[own field dof of k]
+
+ghost unknowns      partial sums are packed per owning rank,
+                    sent to the owner,
+                    and added into its owned values
 ```
 
-and constructs a distributed sparse matrix
-
-```julia
-psparse(pattern, vals)
-```
-
-using the insertion patterns previously computed.
-
-The resulting object is a `PartitionedArrays.PSparseMatrix`.
-
-Likewise,
+This plan is also built once, so
 
 ```julia
 residual(asm)
 ```
 
-returns a distributed `PVector`.
+only copies values into preallocated buffers and exchanges them. It does not allocate.
+
+Both plans send data with the same `ExchangeGraph` and jagged buffers as `PartitionedArrays.jl`. On an MPI backend the requests are preallocated as well.
+
+The returned `PSparseMatrix` and `PVector` are the **same objects** on every call.
 
 ---
 

@@ -144,16 +144,19 @@ function KA.get_backend(pattern::SparseMatrixPattern)
 end
 
 function block_view(storage::AbstractVector, pattern::SparseMatrixPattern, b::Int)
-  @boundscheck 1 <= b <= length(pattern.block_start_indices) || _field_access_exception()
-  if b == length(pattern.block_start_indices) || length(pattern.block_start_indices) == 1
-    start_index = pattern.block_start_indices[end]
+  return _block_view(storage, pattern.block_start_indices, b)
+end
+
+# element level storage of block b, which runs up to the start of block b + 1
+@inline function _block_view(storage::AbstractVector, block_start_indices, b::Int)
+  @boundscheck 1 <= b <= length(block_start_indices) || _field_access_exception()
+  start_index = block_start_indices[b]
+  if b == length(block_start_indices)
     end_index = length(storage)
   else
-    start_index = pattern.block_start_indices[b]
-    end_index = pattern.block_start_indices[b + 1]
+    end_index = block_start_indices[b + 1] - 1
   end
-  indices = start_index:end_index
-  return view(storage, indices)
+  return view(storage, start_index:end_index)
 end
 
 num_entries(s::SparseMatrixPattern) = length(s.Is)
@@ -406,6 +409,10 @@ function SparseArrays.sparsevec(pattern::SparseVectorPattern, storage)
 end
 
 num_entries(pattern::SparseVectorPattern) = length(pattern.Is)
+
+function block_view(storage::AbstractVector, pattern::SparseVectorPattern, b::Int)
+  return _block_view(storage, pattern.block_start_indices, b)
+end
 
 function _update_dofs!(pattern::SparseVectorPattern, dof, dirichlet_dofs, periodic_side_b_dofs)
   n_total_dofs = length(dof) - length(dirichlet_dofs) - length(periodic_side_b_dofs)

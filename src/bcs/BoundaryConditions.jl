@@ -141,8 +141,10 @@ function BCBookKeeping(
       end
     end
 
-    @assert length(unique(blocks)) == 1 "Sidesets need to be in a single block"
-    block_name = block_names(mesh)[blocks[1]]
+    # a decomposed mesh can hold none of the sides of a sideset, the
+    # empty set is then put on the first block
+    isempty(blocks) || @assert length(unique(blocks)) == 1 "Sidesets need to be in a single block"
+    block_name = block_names(mesh)[isempty(blocks) ? 1 : blocks[1]]
     indices_in_sset = indexin(elements, mesh.element_id_maps[block_name])
     filter!(x -> x !== nothing, indices_in_sset)
     elements = convert(Vector{Int}, indices_in_sset)
@@ -275,7 +277,9 @@ function _setup_weakly_enforced_bc_container(mesh, dof, bcs, type)
   # sideset_ids = Int[]
   # sideset_names = String[]
   for (bk, func) in zip(bks, funcs)
-    blocks = sort(unique(bk.blocks))
+    # an empty sideset keeps an empty container so every rank of a
+    # decomposed mesh has the same bcs
+    blocks = isempty(bk.blocks) ? [1] : sort(unique(bk.blocks))
 
     # TODO fix this
     if length(blocks) > 1
@@ -358,7 +362,8 @@ function _setup_sideset(mesh, dof, bc)
     end
   end
 
-  unique_block_ids = sort(unique(blocks))
+  # an empty sideset, e.g. on one rank of a decomposed mesh, is put on the first block
+  unique_block_ids = isempty(blocks) ? [1] : sort(unique(blocks))
   @assert length(unique_block_ids) == 1 "Sidesets need to be in a single block"
   block_name = block_names(mesh)[unique_block_ids[1]]
   ids = findall(x -> x == unique_block_ids[1], blocks)

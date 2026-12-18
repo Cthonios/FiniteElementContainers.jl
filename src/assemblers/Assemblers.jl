@@ -327,6 +327,20 @@ an ```ElementVector``` over the field.
   return ElementVector(storage, conn)
 end
 
+# element level sparse vector storage of a block, element e owns a
+# contiguous chunk of NNPE * NF values
+@inline function _element_storage(
+  ::AssembledVector, storage::AbstractVector, ref_fe, U::H1Field{T, D, NF}, conn, e
+) where {T, D, NF}
+  NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
+  return _contiguous_element_vector(storage, Val(NNPE * NF), e)
+end
+
+@inline function _contiguous_element_vector(storage, ::Val{NDOF}, e::Int) where NDOF
+  offset = (e - 1) * NDOF
+  return ElementVector(storage, SVector{NDOF, Int}(ntuple(i -> offset + i, Val(NDOF))))
+end
+
 @inline function _element_scratch(
   ::AssembledMatrix,
   ref_fe_row,
