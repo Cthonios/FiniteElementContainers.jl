@@ -137,6 +137,11 @@ struct Sources{
       source_block_ids, source_block_names, caches, funcs
     )
   end
+
+  # juliac-safe path for expression functions
+  function Sources(mesh, dof::DofManager, sources::Vector{Source{F}}) where F <: Expressions.VectorExpressionFunction
+    return Sources{F}(mesh, dof, sources)
+  end
 end
 
 function Base.show(io::IO, sources::Sources)

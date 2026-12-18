@@ -209,7 +209,45 @@ function test_rigid_body_modes_1d()
   @test FEC.rigid_body_modes(V) == ones(1, 4)
 end
 
+function test_juliac_safe_block_reference_element()
+  mesh = UnstructuredMesh("mesh/multi_block_mesh_quad4_tri3.g")
+  V_safe = FunctionSpace{true}(mesh, H1Field, Lagrange)
+  V = FunctionSpace{false}(mesh, H1Field, Lagrange)
+  for b in 1:length(block_names(V))
+    ref_fe = FEC.block_reference_element(identity, V_safe, b)
+    @test ref_fe === V_safe.ref_fes[V_safe.block_to_ref_fe_id[b]]
+    @test typeof(ReferenceFiniteElements.element(ref_fe)) ==
+          typeof(ReferenceFiniteElements.element(FEC.block_reference_element(V, b)))
+    nq = @inferred FEC.block_reference_element(num_cell_quadrature_points, V_safe, b)
+    @test nq == num_cell_quadrature_points(FEC.block_reference_element(V, b))
+    @test FEC.block_quadrature_size(V_safe, b) == FEC.block_quadrature_size(V, b)
+  end
+  @test_throws ErrorException FEC.block_reference_element(V_safe, 1)
+  inactive = length(block_names(V)) + 1
+  @test_throws ErrorException FEC.block_reference_element(identity, V_safe, inactive)
+
+  blocks_safe = Int[]
+  blocks = Int[]
+  FEC.foreach_block((ref_fe, b) -> push!(blocks_safe, num_cell_quadrature_points(ref_fe)), V_safe)
+  FEC.foreach_block((ref_fe, b) -> push!(blocks, num_cell_quadrature_points(ref_fe)), V)
+  @test blocks_safe == blocks
+  @test length(blocks) == length(block_names(V))
+
+  # per block physics as a Vector (Dict input) and as a NamedTuple
+  nblocks = length(block_names(V))
+  for physics in (collect(1:nblocks), NamedTuple{Tuple(Symbol.(block_names(V)))}(Tuple(1:nblocks)))
+    for space in (V_safe, V)
+      seen = Tuple{Int, Int, Int}[]
+      FEC._foreach_block(space, physics) do phys, ref_fe, b
+        push!(seen, (phys, num_cell_quadrature_points(ref_fe), b))
+      end
+      @test seen == [(b, blocks[b], b) for b in 1:nblocks]
+    end
+  end
+end
+
 @testset "FunctionSpaces" begin
+  test_juliac_safe_block_reference_element()
   mesh = _function_space_helper()
   test_bad_interp_type(mesh)
   test_fspace_h1_field(mesh)

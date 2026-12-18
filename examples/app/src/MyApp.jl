@@ -25,8 +25,6 @@ function app_main(ARGS::Vector{String})
     #####################################
     # N = 1 # number of fields to solve for in app
     ET = ExodusDatabase{Int32, Int32, Int32, Float64}
-    SFT = AT.SFunc{Float64}
-    VFT = AT.VFunc{N, Float64}
     SPT = FEC.CSCMatrix()
 
     ##################################################
@@ -52,10 +50,16 @@ function app_main(ARGS::Vector{String})
     )
 
     times = TimeStepper(0.0, 0.0, 1)
-    p = FEC.TypeStableParameters{D, SFT, VFT}(
-        sim.mesh, asm,
-        physics, props,
-        sim.ics, sim.dbcs, sim.nbcs, sim.pbcs, sim.point_source_bcs, sim.srcs, times
+    p = create_parameters(
+        sim.mesh, asm, physics, props;
+        ics              = sim.ics,
+        dirichlet_bcs    = sim.dbcs,
+        neumann_bcs      = sim.nbcs,
+        periodic_bcs     = sim.pbcs,
+        point_source_bcs = sim.point_source_bcs,
+        robin_bcs        = sim.rbcs,
+        sources          = sim.srcs,
+        times            = times
     )
     FEC.initialize!(p)
 

@@ -297,6 +297,11 @@ struct PointSourceBCs{
   function PointSourceBCs{BCF, IV, RV}(bc_cache, bc_funcs, bc_lengths) where {BCF <: Vector, IV <: AbstractVector, RV <: AbstractVector}
     new{BCF, IV, RV}(bc_cache, bc_funcs, bc_lengths)
   end
+
+  # juliac-safe path for expression functions
+  function PointSourceBCs(mesh::AbstractMesh, dof, bcs::Vector{PointSourceBC{F}}) where F <: Expressions.ScalarExpressionFunction
+    return PointSourceBCs{F}(mesh, dof, bcs)
+  end
 end
 
 Base.length(bcs::PointSourceBCs) = length(bcs.bc_funcs)

@@ -360,6 +360,11 @@ struct DirichletBCs{
   function DirichletBCs{BCF, IV, RV}(bc_cache, bc_funcs, bc_lengths) where {BCF <: Vector, IV <: AbstractVector, RV <: AbstractVector}
     new{BCF, IV, RV}(bc_cache, bc_funcs, bc_lengths)
   end
+
+  # juliac-safe path for expression functions
+  function DirichletBCs(mesh::AbstractMesh, dof, bcs::Vector{DirichletBC{F}}) where F <: Expressions.ScalarExpressionFunction
+    return DirichletBCs{F}(mesh, dof, bcs)
+  end
 end
 
 Base.length(bcs::DirichletBCs) = length(bcs.bc_funcs)

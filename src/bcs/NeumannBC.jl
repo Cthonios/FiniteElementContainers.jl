@@ -115,6 +115,11 @@ struct NeumannBCs{
       bc_caches, bc_funcs, block_ids, block_names
     )
   end
+
+  # juliac-safe path for expression functions
+  function NeumannBCs(mesh, dof::DofManager, bcs::Vector{NeumannBC{F}}) where F <: Expressions.VectorExpressionFunction
+    return NeumannBCs{F}(mesh, dof, bcs)
+  end
 end
 
 function update_bc_values!(bcs::NeumannBCs, assembler, X, t)
