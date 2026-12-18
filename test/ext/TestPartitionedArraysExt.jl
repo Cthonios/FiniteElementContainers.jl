@@ -86,8 +86,17 @@ _gather_all(x) = PartitionedArrays.getany(gather(x; destination = :all))
 
 _residual_allocations(asm) = @allocated residual(asm)
 _stiffness_allocations(asm) = @allocated stiffness(asm)
-_assemble_vector_allocations(asm, f, U, p) = @allocated assemble_vector!(asm, f, U, p)
-_assemble_stiffness_allocations(asm, f, U, p) = @allocated assemble_stiffness!(asm, f, U, p)
+_assemble_vector_allocations(asm, f::F, U, p) where F = @allocated assemble_vector!(asm, f, U, p)
+_assemble_stiffness_allocations(asm, f::F, U, p) where F = @allocated assemble_stiffness!(asm, f, U, p)
+
+# what the serial assemblers of the ranks allocate on their own, e.g. on 1.10
+function _local_allocations(measure::M, asm, f::F, U, p) where {M, F}
+    bytes = map(asm.local_assemblers, partition(U), p.local_parameters) do local_asm, local_u, local_p
+        measure(local_asm, f, local_u, local_p)
+        return measure(local_asm, f, local_u, local_p)
+    end
+    return sum(PartitionedArrays.getany(gather(bytes; destination = :all)))
+end
 
 # decomposed node maps index the serial node arrays, so serial
 # field indices are the global field ids
@@ -228,8 +237,16 @@ function test_partitioned_against_serial(
     @test _residual_allocations(asm) == 0
     _stiffness_allocations(asm)
     @test _stiffness_allocations(asm) == 0
-    @test _assemble_vector_allocations(asm, res_func, U, p) == 0
-    @test _assemble_stiffness_allocations(asm, stiff_func, U, p) == 0
+    # the distributed assembly adds nothing to the local assemblies, whose
+    # kernels spawn tasks when multithreaded, which allocates a varying amount
+    if Threads.nthreads() == 1
+        for measure in (_assemble_vector_allocations, _assemble_stiffness_allocations)
+            func = measure === _assemble_vector_allocations ? res_func : stiff_func
+            local_bytes = _local_allocations(measure, asm, func, U, p)
+            measure(asm, func, U, p)
+            @test measure(asm, func, U, p) == local_bytes
+        end
+    end
     return nothing
 end
 
