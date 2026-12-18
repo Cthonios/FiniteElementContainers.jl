@@ -1,21 +1,23 @@
+# Run from this directory with
+#   julia --project=../../test script.jl
+# or with MPI after switching distribute below
+#   mpiexec -n 4 julia --project=../../test script.jl
+# then check the result against the exact solution with compare.jl
 using Exodus
 using FiniteElementContainers
-using IterativeSolvers
 using Krylov
 using LinearAlgebra
 using PartitionedArrays
-using StaticArrays
 
-include("../../test/poisson/TestPoissonCommon.jl")
+include("../../test/physics/Poisson.jl")
 f(X, _) = 2. * π^2 * sin(2π * X[1]) * sin(2π * X[2])
 bc_func(_, _) = 0.
-# mesh_file = Base.source_dir() * "/square.g"
-mesh_file = Base.source_dir() * "/mesh-refined.g"
-output_file = Base.source_dir() * "/output.e"
+# mesh_file = joinpath(@__DIR__, "square.g")
+mesh_file = joinpath(@__DIR__, "mesh-refined.g")
+output_file = joinpath(@__DIR__, "output.e")
 
-num_dofs = 1
 num_ranks = 4
-distribute = identity
+# distribute = identity
 distribute = distribute_with_mpi
 ranks = distribute(LinearIndices((num_ranks,)))
 
@@ -33,35 +35,23 @@ dbcs    = DirichletBC[
     DirichletBC("u", bc_func; nodeset_name = "nset_3")
     DirichletBC("u", bc_func; nodeset_name = "nset_4")
 ]
-pbcs    = PeriodicBC[]
-dof     = DofManager(u, dbcs, pbcs, mesh_file)
+dof     = DofManager(u, dbcs)
 asm     = SparseMatrixAssembler(dof)
 p       = create_parameters(mesh, asm, physics, props; dirichlet_bcs = dbcs)
 
-# TODO
-# first setup a solution vector by doing IterativeSolvers.cg(K, -0)
-# so that we get a solution vector with the right sizes
-# then we can copy that and cache them as a 
-# current solution and increment
-
-# clean up below
-Uu = create_unknowns(asm)
-
 U = create_field(asm)
-update_field_unknowns!(U, dof, Uu)
+update_field_dirichlet_bcs!(U, p)
 
 assemble_stiffness!(asm, stiffness, U, p)
 K = stiffness(asm)
 
 assemble_vector!(asm, residual, U, p)
 R = residual(asm)
-cg_workspace = CgWorkspace(K, -R)
-Krylov.cg!(cg_workspace, K, -R)
-x_new, stats = Krylov.results(cg_workspace)
 
-U = create_field(dof)
-# update_field_dirichlet_bcs!(U, dof)
-update_field_unknowns!(U, dof, x_new)
+cg_workspace = CgWorkspace(K, R)
+Krylov.cg!(cg_workspace, K, -R; atol = 1.e-12, rtol = 1.e-12)
+Uu, stats = Krylov.results(cg_workspace)
+update_field_unknowns!(U, dof, Uu)
 
 pp = PostProcessor(output_file, mesh, true; extra_nodal_names = [names(u)...])
 write_times(pp, 1, 0.0)

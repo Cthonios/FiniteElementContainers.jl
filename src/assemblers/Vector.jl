@@ -40,12 +40,7 @@ function assemble_vector!(
   backend = KA.get_backend(storage)
   for color in 1:num_colors(fspace)
     foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
-      # if use_sparse_vector
-      #   field = block_view(storage, pattern, b)
-      # else
-      #   field = storage
-      # end
-      field = storage
+      field = _vector_block_storage(storage, pattern, b)
 
       if use_inplace_methods
         _assemble_vector_block!(
@@ -76,6 +71,14 @@ function assemble_vector!(
   end
   return nothing
 end
+
+# a field is assembled into directly, while element level sparse vector
+# storage holds each block contiguously with block local element ids
+@inline _vector_block_storage(storage::AbstractField, pattern, b::Int) = storage
+@inline function _vector_block_storage(storage::AbstractVector, pattern::SparseVectorPattern, b::Int)
+  return block_view(storage, pattern, b)
+end
+@inline _vector_block_storage(storage::AbstractField, ::SparseVectorPattern, b::Int) = storage
 
 function _assemble_vector_block!(
   field,

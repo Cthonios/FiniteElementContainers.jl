@@ -809,6 +809,33 @@ function test_element_contributions()
   test_coupled_element_contributions()
 end
 
+# element level sparse vector storage must give the same residual as a
+# dense field, on a mesh with blocks of different element types
+function test_sparse_vector_consistency(mesh, physics, props, u, dbcs)
+  for use_condensed in (false, true), use_inplace in (false, true)
+    kwargs = (; use_condensed = use_condensed, use_inplace_methods = use_inplace)
+    asm_d = SparseMatrixAssembler(u; kwargs...)
+    asm_s = SparseMatrixAssembler(u; use_sparse_vector = true, kwargs...)
+    p_d = create_parameters(mesh, asm_d, physics, props; dirichlet_bcs = dbcs)
+    p_s = create_parameters(mesh, asm_s, physics, props; dirichlet_bcs = dbcs)
+    Uu = create_unknowns(asm_d)
+    Uu .= 1.e-3 .* sin.(1:length(Uu))
+    func = use_inplace ? residual! : residual
+
+    assemble_vector!(asm_d, func, Uu, p_d)
+    R_d = copy(residual(asm_d))
+    assemble_vector!(asm_s, func, copy(Uu), p_s)
+    R_s = Vector(residual(asm_s))
+
+    if use_condensed
+      ids = asm_d.dof.unknown_dofs
+      @test R_s[ids] ≈ R_d[ids]
+    else
+      @test R_s ≈ R_d
+    end
+  end
+end
+
 @testset "Assemblers" begin
   # custom math kernel tests
   test_sparse_matrix_gpu_trace()
@@ -824,6 +851,10 @@ end
   test_as_matrix_free_mechanics(bc_func, mesh, physics, props, times, u)
   test_matrix_free_action_full_mechanics(bc_func, mesh, physics, props, times, u)
   test_lumped_mass_mechanics(bc_func, mesh, physics, props, times, u)
+  test_sparse_vector_consistency(mesh, physics, props, u, DirichletBC[
+    DirichletBC("displ_x", bc_func; sideset_name = "boundary"),
+    DirichletBC("displ_y", bc_func; sideset_name = "boundary")
+  ])
   # test_enzyme_safe_consistency(bc_func, mesh, physics, props, u)
 
   # poisson tests
@@ -831,4 +862,7 @@ end
   test_assembler_consistency_poisson(bc_func, mesh, physics, props, u)
   test_matrix_free_action_poisson(bc_func, mesh, physics, props, u)
   test_enzyme_safe_consistency(bc_func, mesh, physics, props, u)
+  test_sparse_vector_consistency(mesh, physics, props, u, DirichletBC[
+    DirichletBC("u", bc_func; sideset_name = "boundary")
+  ])
 end
