@@ -86,6 +86,11 @@ function _setup_properties(fspace, props::Dict{String})
   return PropertyField([map(x -> props[x], names)...])
 end
 
+# juliac-safe, concretely typed per block properties
+function _setup_properties(fspace, props::Dict{String, <:AbstractVector{<:Number}})
+  return _setup_properties(fspace, _align_blocks(fspace, props, "properties"))
+end
+
 function _setup_state_variables(fspace, physics)
   state_old = Array{Float64, 3}[]
   state_new = Array{Float64, 3}[]
@@ -237,115 +242,6 @@ function KA.get_backend(p::Parameters)
   return KA.get_backend(p.field)
 end
 
-struct TypeStableParameters{
-  D,     # dimension
-  SFuncT,
-  VFuncT,
-  IT     <: Integer,
-  RT     <: Number,
-  IV     <: AbstractVector{IT},
-  RV     <: AbstractVector{RT},
-  RM     <: AbstractMatrix{<:SVector},
-  Phys,
-  Field  <: AbstractField 
-} <: AbstractParameters
-  ics::InitialConditions{Vector{InitialConditionFunction{SFuncT}}, IV, RV}
-  dirichlet_bcs::DirichletBCs{Vector{DirichletBCFunction{SFuncT, SFuncT, SFuncT}}, IV, RV}
-  neumann_bcs::NeumannBCs{Vector{NeumannBCFunction{VFuncT}}, IT, IV, RM}
-  periodic_bcs::PeriodicBCs{Vector{PeriodicBCFunction{SFuncT}}, IV, RV}
-  point_source_bcs::PointSourceBCs{Vector{PointSourceBCFunction{SFuncT}}, IV, RV}
-  # robin_bcs::RobinBCs{RBCFuncs, IT, IV, RM2, RM3}
-  sources::Sources{Vector{SourceFunction{VFuncT}}, RM}
-  times::TimeStepper{RT}
-  physics::Phys
-  properties::PropertyField{IT, RT, IV, RV}
-  state_old::StateVariableField{IT, RT, IV, RV}
-  state_new::StateVariableField{IT, RT, IV, RV}
-  coords::H1Field{RT, RV, D}
-  field::Field
-  field_old::Field
-  # scratch fields
-  hvp_scratch_field::Field
-
-  function TypeStableParameters{D, SF, VF}(
-    mesh, assembler, physics, props,
-    ics, dbcs, nbcs, pbcs, point_source_bcs, srcs, times
-  ) where {D, SF, VF}
-    dof = assembler.dof
-    ND = size(dof, 1)
-    fspace = function_space(dof)
-    ics = InitialConditions{SF}(mesh, dof, ics)
-    dbcs = DirichletBCs{SF}(mesh, dof, dbcs)
-    nbcs = NeumannBCs{VF}(mesh, dof, nbcs)
-    pbcs = PeriodicBCs{SF}(mesh, dof, pbcs)
-    point_source_bcs = PointSourceBCs{SF}(mesh, dof, point_source_bcs)
-    srcs = Sources{VF}(mesh, dof, srcs)
-
-    physics = _align_blocks(fspace, physics, "physics")
-    props = _align_blocks(fspace, props, "properties")
-    props = _setup_properties(fspace, props)
-
-    state_old, state_new = _setup_state_variables(fspace, physics)
-
-    coords = mesh.nodal_coords
-    field = create_field(assembler)
-    field_old = create_field(assembler)
-    hvp_scratch_field = create_field(assembler)
-
-    # update assembler, where should this really live?
-    update_dofs!(assembler, dbcs, pbcs)
-
-    new{
-      D, SF, VF, Int, Float64, Vector{Int}, Vector{Float64}, Matrix{SVector{ND, Float64}},
-      typeof(physics), typeof(field)
-    }(
-      ics, dbcs, nbcs, pbcs, point_source_bcs, srcs,
-      times, 
-      physics, props, state_old, state_new, coords, field, field_old, hvp_scratch_field
-    )
-  end
-
-  function TypeStableParameters{D, SF, VF}(
-    mesh, assembler, physics, props, state_old, state_new,
-    ics, dbcs, nbcs, point_source_bcs, pbcs, srcs, times
-  ) where {D, SF, VF}
-    dof = assembler.dof
-    ND = size(dof, 1)
-    fspace = function_space(dof)
-    ics = InitialConditions{SF}(mesh, dof, ics)
-    dbcs = DirichletBCs{SF}(mesh, dof, dbcs)
-    nbcs = NeumannBCs{VF}(mesh, dof, nbcs)
-    pbcs = PeriodicBCs{SF}(mesh, dof, pbcs)
-    point_source_bcs = PointSourceBCs{SF}(mesh, dof, point_source_bcs)
-    srcs = Sources{VF}(mesh, dof, srcs)
-
-    physics = _align_blocks(fspace, physics, "physics")
-    props = _align_blocks(fspace, props, "properties")
-    props = _setup_properties(fspace, props)
-
-    coords = mesh.nodal_coords
-    field = create_field(assembler)
-    field_old = create_field(assembler)
-    hvp_scratch_field = create_field(assembler)
-
-    # update assembler, where should this really live?
-    update_dofs!(assembler, dbcs, pbcs)
-
-    new{
-      D, SF, VF, Int, Float64, Vector{Int}, Vector{Float64}, Matrix{SVector{ND, Float64}},
-      typeof(physics), typeof(field)
-    }(
-      ics, dbcs, nbcs, pbcs, point_source_bcs, srcs,
-      times, 
-      physics, props, state_old, state_new, coords, field, field_old, hvp_scratch_field
-    )
-  end
-end
-
-# TypeStableParameters does not hold Robin BCs
-assemble_vector_robin_bc!(assembler, Uu, ::TypeStableParameters) = nothing
-assemble_matrix_robin_bc!(assembler, Uu, ::TypeStableParameters) = nothing
-
 function create_parameters(
   mesh, assembler, physics, props;
   ics                  = InitialCondition[],
@@ -458,26 +354,6 @@ function update_bc_values!(params::Tuple, assembler)
 
     # update_bc_values!(p[n], assembler)
   end
-end
-
-function update_bc_values!(p::TypeStableParameters, assembler)
-  X = coordinates(p)
-  t = current_time(p)
-  update_bc_values!(p.dirichlet_bcs, X, t)
-  update_bc_values!(p.neumann_bcs, assembler, X, t)
-  update_bc_values!(p.periodic_bcs, X, t)
-  update_bc_values!(p.point_source_bcs, X, t)
-  # update_bc_values!(p.robin_bcs, assembler, X, t, p.field)
-  update_source_values!(p.sources, assembler, X, t)
-
-  # TODO how to handle Robin BCs?
-  # currently assembly methods handle updating the field
-  # in parameters with the current unknown dofs
-  # we need field here to reflect that for the robin bcs
-  # to be correct...
-
-  # order of operations goes
-  return nothing
 end
 
 """

@@ -132,105 +132,49 @@ function fec_foraxes(
     _fec_forindices(backend, f, axes(itr, dims), block_size, max_tasks, min_elems)
 end
 
-# this one only does the right thing when physics is a namedtuple
-# this one is useful for assemblers that don't need atomic locks
+# On a juliac-safe fspace ref_fe is only available inside the
+# block_reference_element callback. Closures are kept out of the generated
+# functions below, which may not contain them. f::F forces specialization
+# where f is only passed through.
+@inline _block_call(f::F, fspace::FunctionSpace{false}, physics, b::Int) where F =
+    f(physics, block_reference_element(fspace, b), b)
+@inline _block_call(f::F, fspace::FunctionSpace{true}, physics, b::Int) where F =
+    block_reference_element(ref_fe -> f(physics, ref_fe, b), fspace, b)
+
+@generated function _foreach_block(f, fspace::FunctionSpace, physics::Union{NamedTuple, Tuple})
+    calls = map(k -> :(_block_call(f, fspace, physics[$k], $k)), 1:fieldcount(physics))
+    return quote
+        $(calls...)
+        return nothing
+    end
+end
+
+# regular fspace: ref_fes is a NamedTuple with one entry per block
+@generated function _foreach_block(f, fspace::FunctionSpace{false}, physics::AbstractVector)
+    N = fieldcount(fieldtype(fspace, :ref_fes))
+    calls = map(k -> :(_block_call(f, fspace, physics[$k], $k)), 1:N)
+    return quote
+        $(calls...)
+        return nothing
+    end
+end
+
+function _foreach_block(f::F, fspace::FunctionSpace{true}, physics::AbstractVector) where F
+    for b in eachindex(physics)
+        _block_call(f, fspace, physics[b], b)
+    end
+    return nothing
+end
+
+# useful for assemblers that don't need atomic locks
 # like quadrature quantities and coo stiffness/mass representations
-@generated function foreach_block(
-    f,
-    fspace::FunctionSpace,
-    p::Parameters
-)
-    stmts = Expr(:block)
-    # NOTE need to grab one of the NamedTuple types to get the field count
-    physics_type = fieldtype(p, :physics)
-    N = fieldcount(physics_type)
-    for k in 1:N
-        push!(stmts.args, quote
-            f(
-                values(p.physics)[$k],
-                block_reference_element(fspace, $k), $k
-            )
-        end)
-    end
-    return stmts
-end
+foreach_block(f::F, fspace::FunctionSpace, p::Parameters) where F = _foreach_block(f, fspace, p.physics)
 
-# this one only does the right thing when physics is a namedtuple
-# this one is useful for assemblers that normally need locks
+# useful for assemblers that normally need locks
 # like vectors, diagonals, lumped mass, matrix actions
-@generated function foreach_block(
-    f,
-    color::Integer,
-    fspace::FunctionSpace,
-    p::Parameters
-)
-    stmts = Expr(:block)
-    # NOTE need to grab one of the NamedTuple types to get the field count
-    physics_type = fieldtype(p, :physics)
-    N = fieldcount(physics_type)
-    for k in 1:N
-        push!(stmts.args, quote
-            f(
-                get_elements_by_color(fspace, $k, color),
-                values(p.physics)[$k],
-                block_reference_element(fspace, $k), $k
-            )
-        end)
-    end
-    return stmts
-end
-
-@generated function foreach_block(
-    f,
-    fspace::FunctionSpace{B, IT, IV, BTRE, C, R},
-    p::TypeStableParameters
-) where {B, IT, IV, BTRE, C, R}
-    exprs = map(1:MAX_BLOCKS) do i
-        # For each slot i, generate a branch over ALL possible ref_fe indices
-        # block_to_ref_fe_id[i] == -1 means inactive block
-        # Otherwise it's 1..length(REFS) — enumerate them all statically
-        n_refs = length(BTRE.parameters)
-        ref_dispatches = map(1:n_refs) do j
-            quote
-                if fspace.block_to_ref_fe_id[$i] == $j
-                    f(p.physics[$i], fspace.ref_fes[$j], $i)
-                end
-            end
-        end
-        quote
-            if fspace.block_to_ref_fe_id[$i] != -1
-                $(ref_dispatches...)
-            end
-        end
-    end
-    quote $(exprs...) end
-end
-
-@generated function foreach_block(
-    f,
-    color::Integer,
-    fspace::FunctionSpace{B, IT, IV, BTRE, C, R},
-    p::TypeStableParameters
-) where {B, IT, IV, BTRE, C, R}
-    exprs = map(1:MAX_BLOCKS) do i
-        # For each slot i, generate a branch over ALL possible ref_fe indices
-        # block_to_ref_fe_id[i] == -1 means inactive block
-        # Otherwise it's 1..length(REFS) — enumerate them all statically
-        n_refs = length(BTRE.parameters)
-        ref_dispatches = map(1:n_refs) do j
-            quote
-                if fspace.block_to_ref_fe_id[$i] == $j
-                    f(get_elements_by_color(fspace, $i, color), p.physics[$i], fspace.ref_fes[$j], $i)
-                end
-            end
-        end
-        quote
-            if fspace.block_to_ref_fe_id[$i] != -1
-                $(ref_dispatches...)
-            end
-        end
-    end
-    quote $(exprs...) end
+function foreach_block(f::F, color::Integer, fspace::FunctionSpace, p::Parameters) where F
+    g = (physics, ref_fe, b) -> f(get_elements_by_color(fspace, b, color), physics, ref_fe, b)
+    return _foreach_block(g, fspace, p.physics)
 end
 
 # assumes ref_fes is a namedtuple
@@ -252,29 +196,11 @@ end
     return stmts
 end
 
-@generated function foreach_block(
-    f,
-    fspace::FunctionSpace{true, IT, IV, BTRE, C, R}
-) where {IT, IV, BTRE, C, R}
-    exprs = map(1:MAX_BLOCKS) do i
-        # For each slot i, generate a branch over ALL possible ref_fe indices
-        # block_to_ref_fe_id[i] == -1 means inactive block
-        # Otherwise it's 1..length(REFS) — enumerate them all statically
-        n_refs = length(BTRE.parameters)
-        ref_dispatches = map(1:n_refs) do j
-            quote
-                if fspace.block_to_ref_fe_id[$i] == $j
-                    f(fspace.ref_fes[$j], $i)
-                end
-            end
-        end
-        quote
-            if fspace.block_to_ref_fe_id[$i] != -1
-                $(ref_dispatches...)
-            end
-        end
+function foreach_block(f::F, fspace::FunctionSpace{true}) where F
+    for b in 1:num_blocks(fspace)
+        block_reference_element(ref_fe -> f(ref_fe, b), fspace, b)
     end
-    quote $(exprs...) end
+    return nothing
 end
 
 # new methods below that source use
@@ -298,30 +224,13 @@ end
     return stmts
 end
 
-@generated function foreach_block(
-    f,
-    color::Integer,
-    fspace::FunctionSpace{true, IT, IV, BTRE, C, R}
-) where {IT, IV, BTRE, C, R}
-    exprs = map(1:MAX_BLOCKS) do i
-        # For each slot i, generate a branch over ALL possible ref_fe indices
-        # block_to_ref_fe_id[i] == -1 means inactive block
-        # Otherwise it's 1..length(REFS) — enumerate them all statically
-        n_refs = length(BTRE.parameters)
-        ref_dispatches = map(1:n_refs) do j
-            quote
-                if fspace.block_to_ref_fe_id[$i] == $j
-                    f(get_elements_by_color(fspace, $i, color), fspace.ref_fes[$j], $i)
-                end
-            end
-        end
-        quote
-            if fspace.block_to_ref_fe_id[$i] != -1
-                $(ref_dispatches...)
-            end
+function foreach_block(f::F, color::Integer, fspace::FunctionSpace{true}) where F
+    for b in 1:num_blocks(fspace)
+        block_reference_element(fspace, b) do ref_fe
+            f(get_elements_by_color(fspace, b, color), ref_fe, b)
         end
     end
-    quote $(exprs...) end
+    return nothing
 end
 
 """

@@ -296,6 +296,15 @@ function test_periodic_bc_input()
   @test typeof(bc.func) == typeof(dummy_func_1)
 end
 
+function test_periodic_bcs_empty(mesh, fspace)
+  u = ScalarFunction(fspace, "u")
+  dof = DofManager(u)
+  bcs = PeriodicBCs(mesh, dof, PeriodicBC[])
+  @test length(bcs) == 0
+  @test isempty(bcs.bc_caches)
+  @test bcs.bc_funcs isa Vector{FEC.PeriodicBCFunction}
+end
+
 # TODO need a pbc init test
 
 # point source bc tests
@@ -371,6 +380,7 @@ end
 
   # periodic
   test_periodic_bc_input()
+  test_periodic_bcs_empty(mesh, fspace)
 
   # point source
   test_point_source_bc_init(mesh, fspace)

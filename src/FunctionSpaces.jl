@@ -288,36 +288,57 @@ function block_entity_size(fspace::FunctionSpace, b::Int)
   return (num_entities_per_element(fspace, b), num_elements(fspace, b))
 end
 
-function block_reference_element(fspace::FunctionSpace{false, FT, I, V, BTRE, C, R}, block_id::Int) where {I, FT, V, BTRE, C, R}
+function block_reference_element(fspace::FunctionSpace{false}, block_id::Int)
   return fspace.ref_fes[block_id]
 end
 
+_coord_dim(::Type{<:FunctionSpace{B, FT, IT, IV, RT, RV, ND}}) where {B, FT, IT, IV, RT, RV, ND} = ND
+
+# indices into a juliac-safe ref_fes tuple whose element dimension matches
+# the coordinate dimension, i.e. the only ones a block can map to
+function _juliac_safe_ref_fe_ids(fspace::Type{<:FunctionSpace{true}})
+  ref_fes_type = fieldtype(fspace, :ref_fes)
+  ND = _coord_dim(fspace)
+  return filter(1:fieldcount(ref_fes_type)) do j
+    el_type = fieldtype(ref_fes_type, j).parameters[1]
+    ReferenceFiniteElements.dimension(el_type()) == ND
+  end
+end
+
+block_reference_element(f::F, fspace::FunctionSpace{false}, block_id::Int) where F =
+  f(block_reference_element(fspace, block_id))
+
+# On a juliac-safe space the block to ref_fe map is runtime data, so the
+# ref_fe type is only known inside a branch. f is called there, which avoids
+# returning a Union; the result is concrete whenever f's return type is.
 @generated function block_reference_element(
-  fspace::FunctionSpace{true, FT, IT, IV, BTRE, C, R},
+  f,
+  fspace::FunctionSpace{true},
   block_id::Int
-) where {FT, IT, IV, BTRE, C, R}
-
-  n_refs = length(BTRE.parameters)
-
-  cases = map(1:n_refs) do j
+)
+  cases = map(_juliac_safe_ref_fe_ids(fspace)) do j
     quote
-      if block_id == $j
-        return fspace.ref_fes[$j]
+      if id == $j
+        return f(fspace.ref_fes[$j])
       end
     end
   end
 
   quote
-    id = fspace.block_to_ref_fe_id[block_id]  # runtime value (OK)
-
+    id = fspace.block_to_ref_fe_id[block_id]
     if id == -1
       error("Inactive block ", block_id)
     end
-
-    $(cases...)  # ONLY depends on compile-time j
-
+    $(cases...)
     error("Invalid ref_fe id ", id)
   end
+end
+
+function block_reference_element(::FunctionSpace{true}, ::Int)
+  error(
+    "block_reference_element(fspace, block_id) is not type stable on a " *
+    "juliac-safe FunctionSpace. Use block_reference_element(f, fspace, block_id)."
+  )
 end
 
 # this does not work behind juliac
@@ -329,9 +350,7 @@ function block_quadrature_size(fspace::FunctionSpace{false}, b::Int)
 end
 
 function block_quadrature_size(fspace::FunctionSpace{true}, b::Int)
-  # this map allow us to actually have type stability for some reason
-  nqs = map(x -> num_cell_quadrature_points(x), fspace.ref_fes)
-  nq = nqs[fspace.block_to_ref_fe_id[b]]
+  nq = block_reference_element(num_cell_quadrature_points, fspace, b)::Int
   ne = num_elements(fspace, b)
   return (nq, ne)
 end
