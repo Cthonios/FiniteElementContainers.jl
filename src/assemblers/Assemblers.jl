@@ -336,6 +336,13 @@ end
   return _contiguous_element_vector(storage, Val(NNPE * NF), e)
 end
 
+# fields are vectors too, but are always assembled into through the connectivity
+@inline function _element_storage(
+  ::AssembledVector, storage::AbstractField, ref_fe, U::H1Field{T, D, NF}, conn, e
+) where {T, D, NF}
+  return ElementVector(storage, conn)
+end
+
 @inline function _contiguous_element_vector(storage, ::Val{NDOF}, e::Int) where NDOF
   offset = (e - 1) * NDOF
   return ElementVector(storage, SVector{NDOF, Int}(ntuple(i -> offset + i, Val(NDOF))))

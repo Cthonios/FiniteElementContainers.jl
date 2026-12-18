@@ -78,6 +78,7 @@ end
 @inline function _vector_block_storage(storage::AbstractVector, pattern::SparseVectorPattern, b::Int)
   return block_view(storage, pattern, b)
 end
+@inline _vector_block_storage(storage::AbstractField, ::SparseVectorPattern, b::Int) = storage
 
 function _assemble_vector_block!(
   field,
