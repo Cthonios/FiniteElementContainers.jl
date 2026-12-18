@@ -152,7 +152,7 @@ struct PeriodicBCs{
         if length(periodic_bcs) == 0
             bc_cache = PeriodicBCContainer{Vector{Int}, Vector{Float64}}[]
             bc_funcs = PeriodicBCFunction[]
-            new{typeof(bc_funcs), Vector{Int}, Vector{Float64}}(
+            return new{typeof(bc_funcs), Vector{Int}, Vector{Float64}}(
                 bc_cache, bc_funcs
             )
         end
@@ -182,6 +182,11 @@ struct PeriodicBCs{
 
     function PeriodicBCs(bc_caches::Vector{PeriodicBCContainer{IV, RV}}, bc_funcs::Funcs) where {IV, RV, Funcs}
         new{Funcs, IV, RV}(bc_caches, bc_funcs)
+    end
+
+    # juliac-safe path for expression functions
+    function PeriodicBCs(mesh, dof, periodic_bcs::Vector{PeriodicBC{F}}) where F <: Expressions.ScalarExpressionFunction
+        return PeriodicBCs{F}(mesh, dof, periodic_bcs)
     end
 end
 

@@ -181,6 +181,11 @@ struct InitialConditions{
         end
         new{typeof(ic_funcs), IV, RV}(ic_caches, ic_funcs)
     end
+
+    # juliac-safe path for expression functions
+    function InitialConditions(mesh, dof, ics::Vector{InitialCondition{F}}) where F <: Expressions.ScalarExpressionFunction
+        return InitialConditions{F}(mesh, dof, ics)
+    end
 end
 
 function Base.show(io::IO, ics::InitialConditions)

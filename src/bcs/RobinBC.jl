@@ -111,6 +111,19 @@ function RobinBCs(mesh, dof::DofManager, robin_bcs::Vector{RobinBC})
   return RobinBCs(new_bcs, new_funcs, block_ids, block_names)
 end
 
+# juliac-safe path for expression functions. Robin BCs rely on ForwardDiff
+# for dfunc/du so only an empty set is supported here.
+function RobinBCs(mesh, dof::DofManager, robin_bcs::Vector{RobinBC{F}}) where F <: Expressions.VectorExpressionFunction
+  if length(robin_bcs) > 0
+    throw(ArgumentError("Robin BCs are not supported with expression functions"))
+  end
+  ND = size(dof, 1)
+  bc_caches = RobinBCContainer{Int, Vector{Int}, Matrix{SVector{ND, Float64}}, Matrix{SMatrix{ND, ND, Float64, ND * ND}}}[]
+  return RobinBCs(bc_caches, RobinBCFunction{F, F}[], Int[], String[])
+end
+
+update_bc_values!(::RobinBCs{Vector{RobinBCFunction{F, F}}}, assembler, X, t, U) where F <: Expressions.VectorExpressionFunction = nothing
+
 function update_bc_values!(bcs::RobinBCs, assembler, X, t, U)
   _foreach_weakly_enforced_bc(bcs, function_space(assembler.dof)) do ref_fe, _, cache, func
     _update_bc_values!(cache.vals, cache.dvalsdu, func, ref_fe, cache.element_conns.data, cache.sides, X, t, U)
