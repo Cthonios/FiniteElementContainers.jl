@@ -16,6 +16,11 @@ struct Parser
     input_style::Int
 end
 
+"""
+    Parser(input_file)
+
+Read a `.toml` or `.yaml` input file. The latter requires `using YAML`.
+"""
 function Parser(input_file::String)
     _, ext = splitext(input_file)
     if ext == ".toml"

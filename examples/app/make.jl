@@ -15,7 +15,8 @@ img = ImageRecipe(
 
 link = LinkRecipe(
     image_recipe = img,
-    outname      = "$build_path/my_app"
+    outname      = "$build_path/my_app",
+    rpath        = "@bundle"
 )
 
 bun = BundleRecipe(

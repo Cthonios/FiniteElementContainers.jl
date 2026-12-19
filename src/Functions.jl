@@ -164,6 +164,12 @@ function SymmetricTensorFunction(fspace::FunctionSpace, sym::String; use_spatial
   return SymmetricTensorFunction(fspace, syms)
 end
 
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Several functions on the same function space combined into one, for coupled problems,
+e.g. `GeneralFunction(u, v)`.
+"""
 struct GeneralFunction{F, NF} <: AbstractFunction{F, NF}
   fspace::F
   names::NTuple{NF, String}

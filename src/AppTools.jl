@@ -638,6 +638,12 @@ end
 #########################################################################
 # main app type
 #########################################################################
+"""
+    App{D, N}(name)
+
+Application for problems with `D` spatial dimensions whose vector expression functions
+have `N` components, i.e. `N` fields per node.
+"""
 struct App{D, N}
     cli_arg_parser::CLIArgParser
     name::String
@@ -648,15 +654,31 @@ struct App{D, N}
     end
 end
 
+"""
+    add_cli_arg!(app, name; default, has_input, help_message, is_required, short_name)
+
+Add a command line argument to `app`. Arguments are required by default.
+"""
 function add_cli_arg!(app::App, name::String; kwargs...)
     add_cli_arg!(app.cli_arg_parser, name; kwargs...)
     return nothing
 end
 
+"""
+    get_cli_arg(app, name)
+
+Value of a command line argument as a `String`. Call it after [`setup`](@ref).
+"""
 function get_cli_arg(app::App, name::String)
     return get_cli_arg(app.cli_arg_parser, name)
 end
 
+"""
+    setup(app, args)
+
+Parse the command line arguments `args` and the input file they name, read the mesh, and
+return a [`Simulation`](@ref) with the result.
+"""
 function setup(app::App{D, N}, args::Vector{String}) where {D, N}
     parse!(app.cli_arg_parser, args)
     log_file = LogFile(get_cli_arg(app, "--log-file"))
@@ -671,6 +693,11 @@ function setup(app::App{D, N}, args::Vector{String}) where {D, N}
     end
 end
 
+"""
+    Simulation
+
+Mesh, boundary conditions, initial conditions and settings read by [`setup`](@ref).
+"""
 struct Simulation{D, N, T <: Number, IO, Mesh}
     dbcs::Vector{DirichletBC{SFunc{T}}}
     ics::Vector{InitialCondition{SFunc{T}}}
@@ -713,6 +740,11 @@ end
 #########################################################################
 # tools to create new projects
 #########################################################################
+"""
+    build_app(; path = pwd())
+
+Compile the app project in `path` to an executable with JuliaC.
+"""
 function build_app(; path::String = pwd())
     run(`julia --project=$path $(joinpath(path, "build.jl"))`)
 end
@@ -825,13 +857,13 @@ function generate_app(
 
         link = LinkRecipe(
             image_recipe = img,
-            outname      = "\$build_path/$(lowercase(name))"
+            outname      = "\$build_path/$(lowercase(name))",
+            rpath        = "@bundle"
         )
 
         bun = BundleRecipe(
             link_recipe = link,
-            #output_dir  = build_path # or `nothing` to skip bundling
-            output_dir  = nothing
+            output_dir  = build_path
         )
         compile_products(img)
         link_products(link)

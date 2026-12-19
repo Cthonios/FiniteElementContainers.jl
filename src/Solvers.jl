@@ -38,6 +38,13 @@ end
 struct DirectLinearSolverSettings <: AbstractLinearSolverSettings
 end
 
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Linear solver that factorizes the assembled stiffness with `\\`. CPU only.
+
+Construct it with `DirectLinearSolver(assembler)` after [`create_parameters`](@ref).
+"""
 struct DirectLinearSolver{
     A, P, U
 } <: AbstractLinearSolver{A, P, DirectLinearSolverSettings, U}
@@ -98,6 +105,15 @@ struct IterativeLinearSolverSettings <: AbstractLinearSolverSettings
     # TODO add tolerances and what not.
 end
 
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Unpreconditioned Krylov solver. Runs on CPUs and GPUs.
+
+Construct it with `IterativeLinearSolver(assembler, method)` after
+[`create_parameters`](@ref), where `method` is the name of a Krylov.jl method,
+e.g. `:cg` for symmetric positive definite problems or `:gmres` otherwise.
+"""
 struct IterativeLinearSolver{
     A, P, U, W
 } <: AbstractLinearSolver{A, P, IterativeLinearSolverSettings, U}
@@ -188,6 +204,13 @@ struct NewtonSolverSettings{T <: Number, CB} <: AbstractNonLinearSolverSettings
     end
 end
 
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Newton's method with the linear solver `linear_solver`.
+
+Construct it with `NewtonSolver(linear_solver)`.
+"""
 struct NewtonSolver{
     T, L
 } <: AbstractNonLinearSolver{L, NewtonSolverSettings{T}}

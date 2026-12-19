@@ -390,6 +390,11 @@ end
 ######################################################################################################
 # L2Field
 ######################################################################################################
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Field with values at the quadrature points of each element block.
+"""
 struct L2Field{
     I  <: Integer,
     T,  # Let it be anything to allow for structs
@@ -459,6 +464,11 @@ const PROPS_CONST = -1
 const PROPS_ELEMS = -2
 const PropertyBlock{T} = Union{Vector{T}, Matrix{T}}
 
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Material properties of each element block, constant in the block or one column per element.
+"""
 struct PropertyField{
     I  <: Integer,
     T  <: Number,
@@ -582,6 +592,11 @@ Base.size(v::PropertyFieldView) = (v.len,)
 ######################################################################################################
 # StateVariableField
 ######################################################################################################
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+State variables at the quadrature points of each element block.
+"""
 struct StateVariableField{
     I  <: Integer,
     T, # Let it be anything to allow for structs

@@ -1,6 +1,24 @@
+"""
+$(TYPEDEF)
+
+Supertype of all physics, with `NF` fields per node, `NP` material properties
+and `NS` state variables per quadrature point.
+
+A physics implements the kernels its problem needs, usually [`residual`](@ref) and
+[`stiffness`](@ref), and, if `NP > 0` or `NS > 0`, [`create_properties`](@ref)
+and [`create_initial_state`](@ref).
+"""
 abstract type AbstractPhysics{NF, NP, NS} end
 num_fields(::AbstractPhysics{NF, NP, NS}) where {NF, NP, NS} = NF
+"""
+$(TYPEDSIGNATURES)
+Number of material properties of a physics.
+"""
 num_properties(::AbstractPhysics{NF, NP, NS}) where {NF, NP, NS} = NP
+"""
+$(TYPEDSIGNATURES)
+Number of state variables of a physics at each quadrature point.
+"""
 num_states(::AbstractPhysics{NF, NP, NS}) where {NF, NP, NS} = NS
 
 """
@@ -44,16 +62,103 @@ assembly_granularity(::AbstractPhysics) = ByQuadraturePoint()
 
 # physics like methods
 function damping end
+"""
+    energy(physics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el)
+
+Kernel returning the energy at a quadrature point, a scalar already multiplied
+by `JxW`. Pass it to [`assemble_scalar!`](@ref).
+"""
 function energy end
+"""
+    mass(physics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el)
+    mass(assembler)
+
+As a kernel, returns the element mass matrix contribution of a quadrature point.
+Called on an assembler, returns the sparse matrix assembled by [`assemble_mass!`](@ref).
+"""
 function mass end
+"""
+    mass!(M_el, physics, ref_fe, x_el, t, dt, props_el, states, u_el, u_el_old)
+
+In-place version of [`mass`](@ref), called once per element. The kernel loops over the
+quadrature points itself and accumulates with `M_el += ...`. Used by assemblers
+created with `use_inplace_methods = true`.
+"""
 function mass! end
+"""
+    mass_action(
+        physics, interps, x_el, t, dt, u_el, u_el_old, v_el,
+        state_old_q, state_new_q, props_el
+    )
+
+Kernel returning the product of the element mass matrix and `v_el` without forming
+the matrix. Pass it to [`assemble_matrix_free_action!`](@ref).
+"""
 function mass_action end
+"""
+    mass_action!(Kv_el, physics, ref_fe, x_el, t, dt, props_el, states, u_el, u_el_old, v_el)
+
+In-place version of [`mass_action`](@ref), called once per element.
+"""
 function mass_action! end
+"""
+    residual(physics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el)
+    residual(assembler)
+
+As a kernel, returns the element residual contribution of a quadrature point as
+an `SVector` of length `NF * NNPE`, ordered node by node and already multiplied by `JxW`.
+Called on an assembler, returns the vector assembled by [`assemble_vector!`](@ref).
+
+# Arguments
+- `physics`: the physics object, whose type selects the method
+- `interps`: reference interpolants, see [`map_interpolants`](@ref)
+- `x_el`: nodal coordinates of the element
+- `t`, `dt`: current time and time step
+- `u_el`, `u_el_old`: element dofs at the current and previous step
+- `state_old_q`, `state_new_q`: state variables at the quadrature point
+- `props_el`: material properties
+"""
 function residual end
+"""
+    residual!(R_el, physics, ref_fe, x_el, t, dt, props_el, states, u_el, u_el_old)
+
+In-place version of [`residual`](@ref), called once per element. The kernel loops over the
+quadrature points itself and accumulates with `R_el += ...`. Used by assemblers
+created with `use_inplace_methods = true`.
+"""
 function residual! end
+"""
+    stiffness(physics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el)
+    stiffness(assembler)
+
+As a kernel, returns the derivative of [`residual`](@ref) with respect to `u_el` as an
+`SMatrix`. Called on an assembler, returns the sparse matrix assembled by
+[`assemble_stiffness!`](@ref).
+"""
 function stiffness end
+"""
+    stiffness!(K_el, physics, ref_fe, x_el, t, dt, props_el, states, u_el, u_el_old)
+
+In-place version of [`stiffness`](@ref), called once per element. The kernel loops over the
+quadrature points itself and accumulates with `K_el += ...`. Used by assemblers
+created with `use_inplace_methods = true`.
+"""
 function stiffness! end
+"""
+    stiffness_action(
+        physics, interps, x_el, t, dt, u_el, u_el_old, v_el,
+        state_old_q, state_new_q, props_el
+    )
+
+Kernel returning the product of the element stiffness matrix and `v_el` without forming
+the matrix. Pass it to [`assemble_matrix_free_action!`](@ref).
+"""
 function stiffness_action end
+"""
+    stiffness_action!(Kv_el, physics, ref_fe, x_el, t, dt, props_el, states, u_el, u_el_old, v_el)
+
+In-place version of [`stiffness_action`](@ref), called once per element.
+"""
 function stiffness_action! end
 
 # optimization like methods
@@ -68,6 +173,11 @@ function create_function(fspace, physics::AbstractPhysics{NF, NP, NS}) where {NF
 end
 
 # default
+"""
+$(TYPEDSIGNATURES)
+Initial values of the state variables at a quadrature point. Physics with
+`NS > 0` must implement this and return `NS` values.
+"""
 function create_initial_state(::AbstractPhysics{NF, NP, 0}) where {NF, NP}
   return zeros(0)
 end
@@ -95,6 +205,12 @@ function field_names(::AbstractPhysics{NF, NP, NS}) where {NF, NP, NS}
   return field_names
 end
 
+"""
+    interpolate_field_values(physics, interps, u_el)
+
+Field values at a quadrature point, an `SVector` with one entry per field.
+`interps` has to come from [`map_interpolants`](@ref).
+"""
 @inline function interpolate_field_values(
   physics::P, interps::M, U_el::SVector{N, T}
 ) where {P <: AbstractPhysics, M <: MappedH1OrL2Interpolants, N, T}
@@ -102,6 +218,13 @@ end
   return U_el * interps.N
 end
 
+"""
+    interpolate_field_gradients(physics, interps, u_el)
+
+Field gradients at a quadrature point, an `NF × ND` `SMatrix` whose rows are the
+gradients of the fields. See [`unpack_field`](@ref) to extract one of them.
+`interps` has to come from [`map_interpolants`](@ref).
+"""
 @inline function interpolate_field_gradients(
   physics::P, interps::M, U_el::SVector{N, T}
 ) where {P <: AbstractPhysics, M <: MappedH1OrL2Interpolants, N, T}
@@ -109,6 +232,12 @@ end
   return U_el * interps.∇N_X
 end
 
+"""
+    interpolate_field_values_and_gradients(physics, interps, u_el)
+
+The results of [`interpolate_field_values`](@ref) and
+[`interpolate_field_gradients`](@ref) as a tuple.
+"""
 @inline function interpolate_field_values_and_gradients(
   physics::P, interps::M, U_el::SVector{N, T}
 ) where {P <: AbstractPhysics, M <: MappedH1OrL2Interpolants, N, T}
@@ -116,6 +245,20 @@ end
   return U_el * interps.N, U_el * interps.∇N_X
 end
 
+"""
+    map_interpolants(interps, x_el)
+    map_interpolants(ref_fe, x_el, q)
+
+Map reference element interpolants to the physical element with nodal
+coordinates `x_el`. The result has the fields
+
+- `X_q`: coordinates of the quadrature point
+- `N`: shape function values, one per node
+- `∇N_X`: shape function gradients with respect to `X`, one row per node
+- `JxW`: Jacobian determinant times the quadrature weight
+
+Use the first form in quadrature point kernels and the second in in-place kernels.
+"""
 @inline function map_interpolants(
   interps::I, x_el::SVector{NxD, T}
 ) where {I <: ReferenceFiniteElements.AbstractInterpolants, NxD, T <: Number}

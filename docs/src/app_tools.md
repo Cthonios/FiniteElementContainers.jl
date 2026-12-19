@@ -1,301 +1,163 @@
-# AppTools
-The submodule ``AppTools`` contains useful tools to help
-researchers generate new applications, parse command line
-arguments, parse input files, and various other routine
-operations common to finite element programs.
+```@meta
+CurrentModule = FiniteElementContainers
+```
 
 # AppTools
 
-`AppTools` is a collection of utilities for building **command-line finite element applications** on top of **FiniteElementContainers.jl**.
+The submodule `AppTools` helps to turn a script into a command line application. It parses command line arguments and an input file,
+and creates the mesh, boundary conditions and initial conditions from them. You supply the physics and the solver.
 
-Rather than writing boilerplate code for command line parsing, input file processing, mesh loading, and simulation setup, `AppTools` provides a standardized interface that automatically constructs these objects from a simple configuration file.
+## Example
 
-The goal is to allow developers to focus on implementing new physics while reusing a common application infrastructure.
+The application reads this file, [`input.toml`](assets/input.toml):
 
----
-
-# Overview
-
-Most FEM applications follow the same high-level workflow:
-
-1. Parse command line arguments.
-2. Open a log file.
-3. Read an input deck.
-4. Load the mesh.
-5. Construct analytic functions.
-6. Construct initial conditions.
-7. Construct boundary conditions.
-8. Build a simulation object.
-9. Execute the solver.
-
-`AppTools` automates Steps 1–8, leaving only the physics implementation to the application developer.
-
----
-
-# Main Components
-
-## App
-
-`App` represents a finite element command line application.
-
-It owns the command line parser and serves as the main entry point for application setup.
-
-```julia
-app = App{2}("HeatSolver")
-sim = setup(app, ARGS)
+```@example apptools
+print(read("input.toml", String)) # hide
 ```
 
-After calling `setup`, a fully initialized `Simulation` object is returned.
+First create the mesh it refers to:
 
----
+```@example apptools
+using FiniteElementContainers
+import FiniteElementContainers.AppTools as AT
 
-## CLI Argument Parser
-
-The framework contains a lightweight command line parser supporting
-
-* required arguments
-* optional arguments
-* default values
-* short names
-* automatic help messages
-
-For example
-
-```bash
-mysolver \
-    --input-file input.toml \
-    --log-file output.log
+mesh = StructuredMesh("quad", (0.0, 0.0), (1.0, 1.0), (21, 21))
+FiniteElementContainers.write_to_file(mesh, "square.g")
+nothing # hide
 ```
 
-Additional application-specific arguments can be registered:
+`AT.App{D, N}(name)` is an application for `D` dimensions whose vector expressions have `N` components, one per field.
+`AT.setup` parses the arguments. An application passes `ARGS`.
 
-```julia
-add_cli_arg!(
-    app,
-    "--num-steps";
-    short_name="-n",
-    default="100"
+```@example apptools
+app = AT.App{2, 1}("PoissonApp")
+AT.add_cli_arg!(app, "--verbose"; short_name = "-v", default = "false", is_required = false)
+
+sim = AT.setup(app, ["--input-file", "input.toml", "--log-file", "run.log"])
+length(sim.dbcs), length(sim.srcs), AT.get_cli_arg(app, "--verbose")
+```
+
+The result has all that `create_parameters` needs:
+
+```@example apptools
+struct Laplace <: AbstractPhysics{1, 0, 0}
+end
+
+function FiniteElementContainers.residual(
+    physics::Laplace, interps, x_el, t, dt,
+    u_el, u_el_old, state_old_q, state_new_q, props_el
 )
-```
+    (; ∇N_X, JxW) = interps = map_interpolants(interps, x_el)
+    return JxW * ∇N_X * unpack_field(interpolate_field_gradients(physics, interps, u_el), 1)
+end
 
----
-
-## Log Files
-
-Every application writes a structured log file documenting
-
-* parsed command line arguments
-* input file contents
-* parsed functions
-* boundary conditions
-* mesh information
-* simulation setup
-
-This provides a reproducible record of every simulation.
-
----
-
-# Input Files
-
-Applications are configured through TOML input files.
-
-The parser currently supports
-
-* mesh definitions
-* analytic functions
-* boundary conditions
-* initial conditions
-
-The raw TOML dictionary is also preserved for application-specific extensions.
-
----
-
-## Mesh Settings
-
-Meshes are specified using
-
-```toml
-[mesh]
-file_path = "mesh.g"
-file_type = "exodus"
-```
-
-Currently, Exodus meshes are supported.
-
-The mesh loader automatically constructs an `UnstructuredMesh` containing
-
-* nodal coordinates
-* element connectivity
-* element blocks
-* node sets
-* side sets
-* global IDs
-
-ready for finite element assembly.
-
----
-
-# Function Definitions
-
-Analytic functions may be declared once and reused throughout the input deck.
-
-Example
-
-```toml
-[functions.temperature]
-type = "scalar expression"
-expression = "100*x + y"
-variables = ["x","y"]
-```
-
-Vector-valued functions are also supported.
-
-These functions are internally compiled into expression objects that may be evaluated during assembly.
-
----
-
-# Boundary Conditions
-
-Boundary conditions reference previously-defined functions.
-
-Supported types include
-
-* Dirichlet
-* Neumann
-* Robin
-* Source terms
-
-For example
-
-```toml
-[[boundary_conditions.dirichlet]]
-variables = ["ux"]
-function = "fixed"
-side_sets = ["left"]
-```
-
-Boundary conditions may be attached to
-
-* element blocks
-* node sets
-* side sets
-
-depending on the application.
-
----
-
-# Initial Conditions
-
-Initial conditions are specified similarly to boundary conditions and reference existing analytic functions.
-
-For example
-
-```toml
-[[initial_conditions]]
-variables = ["temperature"]
-function = "initial_temp"
-blocks = ["block_1"]
-```
-
----
-
-# Simulation Object
-
-After setup, all parsed information is collected into a `Simulation` object containing
-
-* mesh
-* Dirichlet BCs
-* Neumann BCs
-* Robin BCs
-* source terms
-* initial conditions
-* log file
-
-The solver implementation can immediately begin finite element assembly using these objects.
-
----
-
-# Project Generation
-
-`generate_app()` creates a new standalone FEM application.
-
-```julia
-generate_app("HeatSolver")
-```
-
-This automatically generates
-
-```
-HeatSolver/
-    Project.toml
-    build.jl
-    src/
-        HeatSolver.jl
-```
-
-including dependencies and a basic application skeleton.
-
-Optional backends may be enabled:
-
-```julia
-generate_app(
-    "MySolver",
-    backends=["cpu","cuda","mpi"]
+function FiniteElementContainers.stiffness(
+    physics::Laplace, interps, x_el, t, dt,
+    u_el, u_el_old, state_old_q, state_new_q, props_el
 )
+    (; ∇N_X, JxW) = map_interpolants(interps, x_el)
+    return JxW * ∇N_X * ∇N_X'
+end
+
+u = ScalarFunction(FunctionSpace(sim.mesh, H1Field, Lagrange), "u")
+asm = SparseMatrixAssembler(u)
+p = create_parameters(
+    sim.mesh, asm, Laplace(), create_properties(Laplace());
+    dirichlet_bcs = sim.dbcs, sources = sim.srcs, ics = sim.ics
+)
+evolve!(QuasiStaticIntegrator(NewtonSolver(DirectLinearSolver(asm))), p)
+close(sim.log_file)
+@assert isapprox(maximum(p.field), 1; atol = 5e-3) # hide
+maximum(p.field)
 ```
 
-which automatically adds the necessary package dependencies.
+## Command line arguments
 
----
+Every application has these arguments:
 
-# Building Applications
+| Argument | Short | Required |
+|:--|:--|:--|
+| `--input-file` | `-i` | yes |
+| `--log-file` | `-l` | yes |
+| `--help` | `-h` | no |
 
-Generated applications may be compiled into standalone executables using
+Add others with `AT.add_cli_arg!`, and read them with `AT.get_cli_arg`, which always returns a `String`. The log file records the
+arguments and the input file of each run.
 
-```julia
-build_app()
+## Input file
+
+Many keys contain spaces and have to be quoted in TOML.
+
+| Section | Keys |
+|:--|:--|
+| `[mesh]` | `dimension`, `"file path"`, `"file type"` (only `"exodus"`) |
+| `[functions.name]` | `type`, `variables`, and `expression` or `expressions` |
+| `[["boundary conditions".dirichlet]]` | `function`, `variables`, and `"side sets"`, `"node sets"` or `blocks` |
+| `[["boundary conditions".source]]` | `function`, `variables`, `blocks` |
+| `[["initial conditions"]]` | `function`, `variables`, and `"side sets"` or `blocks` |
+| `[time]` | `"start time"`, `"end time"`, and `"number of time steps"` or `"time step"` |
+| `[materials.name]` | anything, available as `sim.input_settings.materials.materials` |
+
+- The `type` of a function is `"scalar expression"` with one `expression` or `"vector expression"` with a list of
+  `expressions`. See [Expressions](@ref) for the syntax. Sources need a vector expression, the others a scalar one.
+- Times have to be written with a decimal point, e.g. `1.0`.
+- The time stepper is `sim.input_settings.time.time`, or `nothing` without a `[time]` section.
+- Other sections are ignored. Read them from `sim.input_settings.parser.data`.
+
+!!! warning "Not working yet"
+    Neumann, Robin, periodic and point source conditions and initial conditions on node sets cannot be read from an input file yet.
+    Create them in code.
+
+## Creating and building an application
+
+`AT.generate_app("MyApp")` creates a project with a skeleton and a `build.jl`, which `AT.build_app(; path = "MyApp")` uses to compile an
+executable with [JuliaC](https://github.com/JuliaLang/JuliaC.jl). `AT.run_app(args; path = "MyApp")` runs it.
+
+!!! warning "Edit the generated project first"
+    In `src/MyApp.jl`, replace `AT.App("MyApp")` by `AT.App{D, N}("MyApp")` with your dimension and number
+    of fields. In `Project.toml`, set the `[compat]` entry of `FiniteElementContainers` to the version you use.
+
+## Trimmed executables
+
+!!! warning "Work in progress"
+    Trimming is experimental in Julia and in this package. It needs Julia 1.12 or later, and not every feature
+    can be trimmed.
+
+With `--trim`, Julia removes all code that cannot be reached from `main`. The result is a native executable that starts in a fraction of a second
+and can run on machines without Julia. The directory [`examples/app`](https://github.com/Cthonios/FiniteElementContainers.jl/tree/main/examples/app)
+has a complete Poisson solver that can be built this way. It reads a mesh, boundary conditions and a source from a TOML file, so the same executable solves
+different problems:
+
+```
+julia --project=examples/app -e 'using Pkg; Pkg.instantiate()'
+julia --project=examples/app examples/app/make.jl
+cd examples/app
+./build/bin/my_app --input-file input-file.toml --log-file log.log
 ```
 
-which invokes `build.jl` and uses JuliaC to produce an executable.
+`make.jl` needs `JuliaC` in your global environment. With Julia 1.13 on Linux the executable is 33 MB, and 215 MB with the libraries bundled next to it.
 
----
+Trimming only works if the compiler can infer every call that is reachable from `main`. In practice:
 
-# Running Applications
+| Instead of | Use |
+|:--|:--|
+| `FunctionSpace(mesh, H1Field, Lagrange)` | `FunctionSpace{true}(mesh, H1Field, Lagrange)` |
+| `DofManager(u)`, `SparseMatrixAssembler(u)` | `DofManager{false}(u)`, `SparseMatrixAssembler{SPT, false, false}(dof)` with `SPT = FiniteElementContainers.CSCMatrix()` |
+| a physics and a `NamedTuple` of properties | `Dict{String, MyPhysics}` and `Dict{String, Vector{Float64}}`, keyed by block |
+| Julia functions chosen at run time | [Expressions](@ref), which are parsed at run time but have one concrete type |
+| `PostProcessor(mesh, file, u)` | `PostProcessor{ET}(...)` with a concrete Exodus database type |
 
-Compiled applications may be launched programmatically using
+`examples/app/src/MyApp.jl` shows each of these.
 
-```julia
-run_app([
-    "--input-file",
-    "input.toml",
-    "--log-file",
-    "run.log"
-])
-```
+!!! tip "Running on another machine"
+    The build scripts set `rpath = "@bundle"` and an `output_dir`, which makes the executable use the libraries in `build/` instead of those of the
+    Julia installation. Copy the whole `build` directory, not only the executable.
 
-or directly from the command line.
+Pin `Libiconv_jll` to v1.18.0, as `examples/app/Project.toml` does.
 
----
-
-# Philosophy
-
-`AppTools` is designed to separate **physics implementation** from **application infrastructure**.
-
-Solver developers should only need to implement
-
-* constitutive models
-* residual assembly
-* tangent assembly
-* time integration
-* nonlinear solution algorithms
-
-while all application setup, configuration parsing, logging, and mesh initialization are handled automatically by the framework.
-
-This enables new finite element applications to be prototyped with minimal boilerplate while maintaining a consistent interface across multiple solvers.
-
+## API
 
 ```@autodocs
-Modules = [FiniteElementContainers]
-Pages = ["AppTools.jl"]
+Modules = [FiniteElementContainers.AppTools]
 Order = [:module, :type, :function]
 ```
