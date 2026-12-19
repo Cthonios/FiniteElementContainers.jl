@@ -12,6 +12,11 @@ abstract type AbstractPostProcessor end
 # and give a Pair of key => DeviceArray we can copy
 # into the host side and then write
 #
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Writer for simulation results in the Exodus format.
+"""
 struct PostProcessor{O}
   output_file_name::String
   field_output_db::O
@@ -24,6 +29,12 @@ struct PostProcessor{O}
   end
 end
 
+"""
+    PostProcessor(mesh, output_file, vars...; extra_nodal_names = String[])
+
+Create `output_file`, with extension `.e` or `.exo`, from `mesh`. The functions `vars` and
+`extra_nodal_names` declare the variables that can be written. `close` it when done.
+"""
 function PostProcessor(
   mesh, output_file::String, vars...;
   extra_nodal_names::Vector{String} = String[]
@@ -78,5 +89,15 @@ function finalize_setup!(pp::PostProcessor)
   end
 end
 
+"""
+    write_field(pp, n, names, field)
+
+Write the components of `field` as the nodal variables `names` at time index `n`.
+"""
 function write_field end
+"""
+    write_times(pp, n, t)
+
+Write the time `t` of time index `n`, starting from 1.
+"""
 function write_times end

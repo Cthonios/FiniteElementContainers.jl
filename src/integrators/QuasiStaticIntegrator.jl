@@ -1,3 +1,11 @@
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Solves for equilibrium at each time step. Construct it with
+`QuasiStaticIntegrator(solver)` and advance it with [`evolve!`](@ref).
+
+`solution` holds the unknowns and `failed[]` is `true` if the last step did not converge.
+"""
 struct QuasiStaticIntegrator{
   Solution,
   Solver

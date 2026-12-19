@@ -13,6 +13,12 @@ abstract type AbstractStaticIntegrator{
   Solver
 } <: AbstractIntegrator{Solution, Solver} end
 
+"""
+    evolve!(integrator, p)
+
+Advance the problem by one time step: update the time and the boundary
+conditions, solve, and store the solution in `p.field` and `p.field_old`.
+"""
 function evolve! end
 
 function KA.get_backend(integrator::AbstractIntegrator)

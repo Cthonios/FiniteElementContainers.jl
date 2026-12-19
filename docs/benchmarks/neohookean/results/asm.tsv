@@ -1,0 +1,192 @@
+FEC default	hex8	normR	0.019107188377967075
+FEC default	hex8	normK	8.52000226534626
+FEC default	hex8	R	0.000676904
+FEC default	hex8	R_med	0.000680454
+FEC default	hex8	R_alloc	0
+FEC default	hex8	K	0.002924869
+FEC default	hex8	K_med	0.00295254
+FEC default	hex8	K_alloc	0
+FEC in-place	hex8	normR	0.019107188377967075
+FEC in-place	hex8	normK	8.52000226534626
+FEC in-place	hex8	R	0.000343662
+FEC in-place	hex8	R_med	0.000345382
+FEC in-place	hex8	R_alloc	0
+FEC in-place	hex8	K	0.002614617
+FEC in-place	hex8	K_med	0.002624697
+FEC in-place	hex8	K_alloc	0
+Ferrite	hex8	normR	0.019107188377967068
+Ferrite	hex8	normK	8.520002265346257
+Ferrite	hex8	R	0.000487493
+Ferrite	hex8	R_med	0.0004919535
+Ferrite	hex8	R_alloc	1216
+Ferrite	hex8	K	0.004841531
+Ferrite	hex8	K_med	0.0048493315
+Ferrite	hex8	K_alloc	6408
+Gridap	hex8	normR	0.01910718837796706
+Gridap	hex8	normK	8.520002265346253
+Gridap	hex8	R	0.001880622
+Gridap	hex8	R_med	0.001894927
+Gridap	hex8	R_alloc	518728
+Gridap	hex8	K	0.024318865
+Gridap	hex8	K_med	0.024374461
+Gridap	hex8	K_alloc	998000
+FinEtools	hex8	normR	0.019107188377967075
+FinEtools	hex8	normK	8.520002265346262
+FinEtools	hex8	R	0.000421743
+FinEtools	hex8	R_med	0.000425158
+FinEtools	hex8	R_alloc	44912
+FinEtools	hex8	K	0.002721637
+FinEtools	hex8	K_med	0.002792768
+FinEtools	hex8	K_alloc	8758992
+LowLevelFEM	hex8	normR	0.019107188377967075
+LowLevelFEM	hex8	normK	8.520002265346259
+LowLevelFEM	hex8	R	0.006662573
+LowLevelFEM	hex8	R_med	0.006718743
+LowLevelFEM	hex8	R_alloc	8249120
+LowLevelFEM	hex8	K	0.007655469
+LowLevelFEM	hex8	K_med	0.00779174
+LowLevelFEM	hex8	K_alloc	10045376
+FEC default	hex16	normR	0.009631186472460777
+FEC default	hex16	normK	12.899409596441833
+FEC default	hex16	R	0.005478645
+FEC default	hex16	R_med	0.0054839495
+FEC default	hex16	R_alloc	0
+FEC default	hex16	K	0.025818695
+FEC default	hex16	K_med	0.026182598
+FEC default	hex16	K_alloc	0
+FEC in-place	hex16	normR	0.009631186472460777
+FEC in-place	hex16	normK	12.899409596441833
+FEC in-place	hex16	R	0.002543556
+FEC in-place	hex16	R_med	0.002547626
+FEC in-place	hex16	R_alloc	0
+FEC in-place	hex16	K	0.022905136
+FEC in-place	hex16	K_med	0.0230162665
+FEC in-place	hex16	K_alloc	0
+Ferrite	hex16	normR	0.009631186472460774
+Ferrite	hex16	normK	12.899409596441828
+Ferrite	hex16	R	0.003831684
+Ferrite	hex16	R_med	0.003849349
+Ferrite	hex16	R_alloc	1216
+Ferrite	hex16	K	0.039161419
+Ferrite	hex16	K_med	0.039619343
+Ferrite	hex16	K_alloc	6408
+Gridap	hex16	normR	0.00963118647246077
+Gridap	hex16	normK	12.899409596441824
+Gridap	hex16	R	0.012795631
+Gridap	hex16	R_med	0.012827382
+Gridap	hex16	R_alloc	519224
+Gridap	hex16	K	0.187720451
+Gridap	hex16	K_med	0.1879659625
+Gridap	hex16	K_alloc	998752
+FinEtools	hex16	normR	0.00963118647246078
+FinEtools	hex16	normK	12.899409596441835
+FinEtools	hex16	R	0.003034299
+FinEtools	hex16	R_med	0.003042094
+FinEtools	hex16	R_alloc	235760
+FinEtools	hex16	K	0.022979046
+FinEtools	hex16	K_med	0.023205801999999998
+FinEtools	hex16	K_alloc	70029264
+LowLevelFEM	hex16	normR	0.009631186472460777
+LowLevelFEM	hex16	normK	12.89940959644183
+LowLevelFEM	hex16	R	0.054823237
+LowLevelFEM	hex16	R_med	0.0559748195
+LowLevelFEM	hex16	R_alloc	65692144
+LowLevelFEM	hex16	K	0.062921238
+LowLevelFEM	hex16	K_med	0.063356791
+LowLevelFEM	hex16	K_alloc	81197968
+FEC default	hex24	normR	0.006422929783117808
+FEC default	hex24	normK	16.149029831237737
+FEC default	hex24	R	0.018572408
+FEC default	hex24	R_med	0.018589368
+FEC default	hex24	R_alloc	0
+FEC default	hex24	K	0.09012036
+FEC default	hex24	K_med	0.09027281
+FEC default	hex24	K_alloc	0
+FEC in-place	hex24	normR	0.006422929783117808
+FEC in-place	hex24	normK	16.149029831237737
+FEC in-place	hex24	R	0.008611425
+FEC in-place	hex24	R_med	0.008638215
+FEC in-place	hex24	R_alloc	0
+FEC in-place	hex24	K	0.07923916
+FEC in-place	hex24	K_med	0.079741843
+FEC in-place	hex24	K_alloc	0
+Ferrite	hex24	normR	0.006422929783117806
+Ferrite	hex24	normK	16.14902983123773
+Ferrite	hex24	R	0.013066112
+Ferrite	hex24	R_med	0.0130785525
+Ferrite	hex24	R_alloc	1216
+Ferrite	hex24	K	0.135717285
+Ferrite	hex24	K_med	0.135874846
+Ferrite	hex24	K_alloc	6408
+Gridap	hex24	normR	0.006422929783117804
+Gridap	hex24	normK	16.149029831237726
+Gridap	hex24	R	0.042752829
+Gridap	hex24	R_med	0.04293603
+Gridap	hex24	R_alloc	518760
+Gridap	hex24	K	0.63085834
+Gridap	hex24	K_med	0.631594878
+Gridap	hex24	K_alloc	998832
+FinEtools	hex24	normR	0.006422929783117809
+FinEtools	hex24	normK	16.149029831237744
+FinEtools	hex24	R	0.010044692
+FinEtools	hex24	R_med	0.010084824
+FinEtools	hex24	R_alloc	733808
+FinEtools	hex24	K	0.08933317
+FinEtools	hex24	K_med	0.097142549
+FinEtools	hex24	K_alloc	236326960
+LowLevelFEM	hex24	normR	0.006422929783117809
+LowLevelFEM	hex24	normK	16.149029831237737
+LowLevelFEM	hex24	R	0.186381227
+LowLevelFEM	hex24	R_med	0.1942882915
+LowLevelFEM	hex24	R_alloc	220377248
+LowLevelFEM	hex24	K	0.221467546
+LowLevelFEM	hex24	K_med	0.23356926700000002
+LowLevelFEM	hex24	K_alloc	273892160
+FEC default	hex32	normR	0.00481585713616167
+FEC default	hex32	normK	18.850434858374445
+FEC default	hex32	R	0.044253067
+FEC default	hex32	R_med	0.044280577
+FEC default	hex32	R_alloc	0
+FEC default	hex32	K	0.215736488
+FEC default	hex32	K_med	0.216246196
+FEC default	hex32	K_alloc	0
+FEC in-place	hex32	normR	0.00481585713616167
+FEC in-place	hex32	normK	18.850434858374445
+FEC in-place	hex32	R	0.020396868
+FEC in-place	hex32	R_med	0.020414407
+FEC in-place	hex32	R_alloc	0
+FEC in-place	hex32	K	0.190344468
+FEC in-place	hex32	K_med	0.191274654
+FEC in-place	hex32	K_alloc	0
+Ferrite	hex32	normR	0.0048158571361616685
+Ferrite	hex32	normK	18.85043485837444
+Ferrite	hex32	R	0.030780932
+Ferrite	hex32	R_med	0.030857007
+Ferrite	hex32	R_alloc	1216
+Ferrite	hex32	K	0.320680027
+Ferrite	hex32	K_med	0.321294942
+Ferrite	hex32	K_alloc	6408
+Gridap	hex32	normR	0.004815857136161666
+Gridap	hex32	normK	18.850434858374435
+Gridap	hex32	R	0.10136435
+Gridap	hex32	R_med	0.1016164065
+Gridap	hex32	R_alloc	518488
+Gridap	hex32	K	1.497902891
+Gridap	hex32	K_med	1.4996694485
+Gridap	hex32	K_alloc	998512
+FinEtools	hex32	normR	0.004815857136161669
+FinEtools	hex32	normK	18.850434858374452
+FinEtools	hex32	R	0.023865158
+FinEtools	hex32	R_med	0.023958008
+FinEtools	hex32	R_alloc	1686512
+FinEtools	hex32	K	0.247274391
+FinEtools	hex32	K_med	0.2481610765
+FinEtools	hex32	K_alloc	560139632
+LowLevelFEM	hex32	normR	0.004815857136161669
+LowLevelFEM	hex32	normK	18.850434858374445
+LowLevelFEM	hex32	R	0.475028648
+LowLevelFEM	hex32	R_med	0.4782242535
+LowLevelFEM	hex32	R_alloc	520857536
+LowLevelFEM	hex32	K	0.565836916
+LowLevelFEM	hex32	K_med	0.5669419634999999
+LowLevelFEM	hex32	K_alloc	649069376

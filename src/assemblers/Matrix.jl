@@ -1,3 +1,8 @@
+"""
+    assemble_mass!(assembler, func, Uu, p)
+
+Assemble the mass matrix with the kernel `func`, usually [`mass`](@ref). Retrieve it with `mass(assembler)`.
+"""
 function assemble_mass!(
   assembler, func::F, Uu, p
 ) where F <: Function
@@ -9,6 +14,12 @@ function assemble_mass!(
   )
 end
 
+"""
+    assemble_stiffness!(assembler, func, Uu, p)
+
+Assemble the stiffness matrix with the kernel `func`, usually [`stiffness`](@ref).
+Retrieve it with `stiffness(assembler)`.
+"""
 function assemble_stiffness!(
   assembler::SparseMatrixAssembler, func::F, Uu, p
 ) where F <: Function

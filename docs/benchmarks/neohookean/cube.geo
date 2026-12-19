@@ -1,0 +1,17 @@
+SetFactory("OpenCASCADE");
+N = 8;
+Box(1) = {0, 0, 0, 1, 1, 1};
+e = 1e-3;
+x0s[] = Surface In BoundingBox{-e, -e, -e, e, 1+e, 1+e};
+x1s[] = Surface In BoundingBox{1-e, -e, -e, 1+e, 1+e, 1+e};
+x0c[] = Curve In BoundingBox{-e, -e, -e, e, 1+e, 1+e};
+x1c[] = Curve In BoundingBox{1-e, -e, -e, 1+e, 1+e, 1+e};
+x0p[] = Point In BoundingBox{-e, -e, -e, e, 1+e, 1+e};
+x1p[] = Point In BoundingBox{1-e, -e, -e, 1+e, 1+e, 1+e};
+ss[] = Surface{:}; ss[] -= x0s[]; ss[] -= x1s[];
+sc[] = Curve{:}; sc[] -= x0c[]; sc[] -= x1c[];
+Physical Volume("domain") = {1};
+Physical Surface("x0") = x0s[]; Physical Curve("x0") = x0c[]; Physical Point("x0") = x0p[];
+Physical Surface("x1") = x1s[]; Physical Curve("x1") = x1c[]; Physical Point("x1") = x1p[];
+Physical Surface("sides") = ss[]; Physical Curve("sides") = sc[];
+Transfinite Curve{:} = N+1; Transfinite Surface{:}; Recombine Surface{:}; Transfinite Volume{:};

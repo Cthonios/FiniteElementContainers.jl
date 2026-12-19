@@ -1,3 +1,14 @@
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+User facing API to define a `PeriodicBC`.
+
+    PeriodicBC(var_name, direction, func, side_a_sset, side_b_sset)
+
+Enforces `u_b = u_a + func(x, t)`. `direction` is the coordinate (`"x"`, `"y"` or `"z"`)
+used to match the nodes of the two sides, i.e. it runs along the sides: use `"x"` to tie
+a bottom side to a top side.
+"""
 struct PeriodicBC{F} <: AbstractBC{F}
     direction::String
     func::F

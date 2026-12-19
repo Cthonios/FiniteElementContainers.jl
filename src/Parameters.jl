@@ -242,6 +242,26 @@ function KA.get_backend(p::Parameters)
   return KA.get_backend(p.field)
 end
 
+"""
+    create_parameters(mesh, assembler, physics, props; kwargs...)
+
+Collect everything needed to evaluate a problem. This also marks the dofs
+constrained by `dirichlet_bcs` and `periodic_bcs` in `assembler`, so create
+solvers afterwards.
+
+`physics` and `props` are either one object shared by all element blocks or a
+`NamedTuple` keyed by block name.
+
+# Keywords
+- `ics`: vector of [`InitialCondition`](@ref), applied by `initialize!`
+- `dirichlet_bcs`: vector of [`DirichletBC`](@ref)
+- `neumann_bcs`: vector of [`NeumannBC`](@ref)
+- `periodic_bcs`: vector of [`PeriodicBC`](@ref)
+- `point_source_bcs`: vector of [`PointSourceBC`](@ref)
+- `robin_bcs`: vector of [`RobinBC`](@ref)
+- `sources`: vector of [`Source`](@ref)
+- `times`: a [`TimeStepper`](@ref). Without one the time stays at zero.
+"""
 function create_parameters(
   mesh, assembler, physics, props;
   ics                  = InitialCondition[],

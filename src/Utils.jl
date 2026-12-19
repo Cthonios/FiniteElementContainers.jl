@@ -362,8 +362,23 @@ end
 #########################################
 # device stuff
 # function cpu end
+"""
+    cpu(x)
+
+Move `x`, e.g. an assembler or parameters, to the CPU.
+"""
 cpu(x) = to_host(x)
+"""
+    cuda(x)
+
+Move `x`, e.g. an assembler or parameters, to an NVIDIA GPU. Requires `using CUDA`.
+"""
 function cuda end
+"""
+    rocm(x)
+
+Move `x`, e.g. an assembler or parameters, to an AMD GPU. Requires `using AMDGPU`.
+"""
 function rocm end
 
 """

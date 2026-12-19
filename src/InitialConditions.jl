@@ -196,6 +196,10 @@ function Base.show(io::IO, ics::InitialConditions)
     end
 end
 
+"""
+$(TYPEDSIGNATURES)
+Copy the stored initial condition values into `U`.
+"""
 function update_field_ics!(U::AbstractField, ics::InitialConditions)
     for ic in ics.ic_caches
         _update_field_ics!(U, ic)
@@ -203,6 +207,10 @@ function update_field_ics!(U::AbstractField, ics::InitialConditions)
     return nothing
 end
 
+"""
+$(TYPEDSIGNATURES)
+Evaluate the initial condition functions at the coordinates `X`.
+"""
 function update_ic_values!(ics::InitialConditions, X::AbstractField)
     for n in axes(ics.ic_caches, 1)
         _update_ic_values!(ics.ic_caches[n], ics.ic_funcs[n], X)
