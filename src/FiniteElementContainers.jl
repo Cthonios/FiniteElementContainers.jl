@@ -300,26 +300,6 @@ include("InputFileParser.jl")
 
 include("AppTools.jl")
 
-@setup_workload begin
-    @compile_workload begin
-        # setup in order of normal operations
-
-        # different physics
-        mesh = UnstructuredMesh(joinpath(@__DIR__, "..", "test", "mesh", "multi_block_mesh_quad4_tri3.g"))
-
-        # different function spaces
-        V = FunctionSpace(mesh, H1Field, Lagrange)
-        u1 = ScalarFunction(V, "u")
-        u2 = VectorFunction(V, "u")
-
-        # dof manager
-        dof = DofManager(u1)
-        dof = DofManager(u2)
-
-        # assemblers
-        asm = SparseMatrixAssembler(u1)
-        asm = SparseMatrixAssembler(u2)
-    end
-end
+include("Precompile.jl")
 
 end # module

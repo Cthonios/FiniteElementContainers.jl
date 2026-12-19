@@ -18,6 +18,21 @@ function Adapt.adapt_structure(to, asm::FEC.MatrixFreeAssembler)
     )
 end
 
+_adapts_to_host(to) = KA.get_backend(adapt(to, zeros(Int32, 1))) isa KA.CPU
+
+# GPUs get a compressed pattern, the COO data and sparse! caches stay behind
+function _adapt_matrix_pattern(to, asm, pattern)
+  return adapt(to, pattern)
+end
+
+function _adapt_matrix_pattern(to, asm, pattern::FEC.SparseMatrixPattern)
+  if FEC._is_matrix_free(asm) || _adapts_to_host(to)
+    return adapt(to, pattern)
+  end
+  n_dofs = FEC._is_condensed(asm.dof) ? length(asm.dof) : length(asm.dof.unknown_dofs)
+  return adapt(to, FEC.CompressedMatrixPattern(pattern, n_dofs, FEC._sparse_matrix_type(asm)))
+end
+
 function Adapt.adapt_structure(to, asm::FEC.SparseMatrixAssembler)
   return FEC.SparseMatrixAssembler{
     FEC._is_condensed(asm.dof),
@@ -26,10 +41,10 @@ function Adapt.adapt_structure(to, asm::FEC.SparseMatrixAssembler)
     FEC._use_sparse_vector(asm),
   }(
     adapt(to, asm.dof),
-    adapt(to, asm.matrix_pattern),
+    _adapt_matrix_pattern(to, asm, asm.matrix_pattern),
     adapt(to, asm.vector_pattern),
     adapt(to, asm.constraint_storage),
-    adapt(to, asm.mass_storage),
+    adapt(to, getfield(asm, :mass_storage)),
     adapt(to, asm.residual_storage),
     adapt(to, asm.residual_unknowns),
     adapt(to, asm.scalar_quadrature_storage),
@@ -51,8 +66,18 @@ function Adapt.adapt_structure(to, asm::FEC.SparseMatrixPattern)
     adapt(to, asm.csrnzval),
     adapt(to, asm.csccolptr),
     adapt(to, asm.cscrowval),
-    adapt(to, asm.cscnzval_mass), adapt(to, asm.cscnzval_stiffness),
-    adapt(to, asm.permutation)
+    adapt(to, asm.cscnzval_mass), adapt(to, asm.cscnzval_stiffness)
+  )
+end
+
+function Adapt.adapt_structure(to, pattern::FEC.CompressedMatrixPattern)
+  return FEC.CompressedMatrixPattern(
+    adapt(to, pattern.ptr),
+    adapt(to, pattern.inds),
+    adapt(to, pattern.offsets),
+    adapt(to, pattern.sources),
+    pattern.block_start_indices, pattern.max_entries,
+    adapt(to, pattern.nzval_mass), adapt(to, pattern.nzval_stiffness)
   )
 end
 

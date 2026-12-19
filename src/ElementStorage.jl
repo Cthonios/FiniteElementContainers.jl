@@ -513,14 +513,12 @@ end
         val
       end)
       col = NF * (b - 1) + col_offset + k
-      for a in 1:NN
-        for i in 1:ND
-          val = zero(TS)
-          for J in 1:ND
-            val += @inbounds S_bk[i, J] * ∇N_X[a, J]
-          end
+      # all nodes of a component at once, so the product vectorizes over nodes
+      for i in 1:ND
+        vals = ∇N_X * @inbounds(S_bk[i, :])
+        for a in 1:NN
           row = NF * (a - 1) + row_offset + i
-          @inbounds K_el[row, col] = op(K_el[row, col], val)
+          @inbounds K_el[row, col] = op(K_el[row, col], vals[a])
         end
       end
     end

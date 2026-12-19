@@ -9,8 +9,9 @@ All assemblers must possess at minimum a ```DofManager```.
 
 The assemblers possess all the baggage to use the internal method ```sparse!``` in ```SparseArrays.jl```. This method allows for a zero allocation instantiation of a ```SparseMatrixCSC``` type on the CPU. There are also methods available to ease in the conversion of CSC types and other sparse types such as CSR. 
 
-On the GPU, however, this type is first converted to an appropriate COO matrix type on the desired backend. There is unfortunately not a unified sparse matrix API in ```julia``` for GPUs, so we implement this functionality in package extensions. On CUDA, for example, the operational sequence to get a ```CuSparseMatrixCSC``` is to first
-sort the COO ```(row, col, val)``` triplets so they are ordered by row and then column. Then a ```CuSparseMatrixCOO``` type is created and converted to a ```CuSparseMatrixCSC``` type via ```CUDA.jl``` methods. An identical approach is taken for RocM types.
+On the GPU, the duplicate entries are instead merged once, when the assembler is moved to the device. This gives a fixed CSC or CSR pattern with 32 bit indices, and ```stiffness``` and ```mass``` only refill its values. Dirichlet and periodic boundary conditions therefore need to be set, e.g. with ```create_parameters```, before moving the assembler. The sparse matrix types themselves come from the ```CUDA.jl``` and ```AMDGPU.jl``` package extensions.
+
+The matrices returned by ```stiffness``` and ```mass``` can share their values with the assembler. Use ```copy``` to keep one past the next call.
 
 NOTE: This is one of the most actively developed areas of the package. Please use caution with any method beginning with a "_" as these are internal methods that will change without notice.
 

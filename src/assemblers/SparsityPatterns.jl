@@ -36,6 +36,8 @@ function _setup_block_sizes(dof_1::DofManager, dof_2::DofManager)
   return block_start_indices, n_entries
 end
 
+abstract type AbstractMatrixPattern end
+
 # """
 # $(TYPEDEF)
 # $(TYPEDFIELDS)
@@ -46,7 +48,7 @@ end
 struct SparseMatrixPattern{
   I <: AbstractArray{Int, 1},
   R <: AbstractArray{Float64, 1}
-}
+} <: AbstractMatrixPattern
   Is::I
   Js::I
   unknown_dofs::I
@@ -62,29 +64,48 @@ struct SparseMatrixPattern{
   cscrowval::I
   cscnzval_mass::R
   cscnzval_stiffness::R
-  # trying something new
-  permutation::I
 end
 
 function SparseMatrixPattern(dof_1::DofManager, dof_2::DofManager)
+  pattern = _unbuilt_matrix_pattern(dof_1, dof_2)
+  _build_matrix_pattern!(pattern, dof_1, dof_2)
+  return pattern
+end
+
+# Only has the block sizes. The entries come from _build_matrix_pattern! or _update_dofs!
+function _unbuilt_matrix_pattern(dof_1::DofManager, dof_2::DofManager)
+  block_start_indices, n_entries = _setup_block_sizes(dof_1, dof_2)
+  return SparseMatrixPattern(
+    Int[], Int[], Int[],
+    block_start_indices, [n_entries],
+    # cache arrays
+    Int[], Int[], Int[], Float64[],
+    # additional cache arrays
+    Int[], Int[], Float64[], Float64[]
+  )
+end
+
+# csrrowptr always has at least one entry once the pattern is built
+_is_unbuilt(p::SparseMatrixPattern) = !_is_empty_pattern(p) && isempty(p.csrrowptr)
+
+function _build_matrix_pattern!(pattern::SparseMatrixPattern, dof_1::DofManager, dof_2::DofManager)
   ND1, NN1 = size(dof_1)
   ND2, NN2 = size(dof_2)
   n_total_dofs_1 = NN1 * ND1
   n_total_dofs_2 = NN2 * ND2
-
   fspace_1, fspace_2 = function_space(dof_1), function_space(dof_2)
-  n_blocks = num_blocks(fspace_1)
-  block_start_indices, n_entries = _setup_block_sizes(dof_1, dof_2)
 
-  # setup pre-allocated arrays based on number of entries found above
-  Is = Vector{Int64}(undef, n_entries)
-  Js = Vector{Int64}(undef, n_entries)
-  unknown_dofs = Vector{Int64}(undef, n_entries)
+  # TODO not sure what to do for klasttouch and csrrowptr
+  # so making it the maximum size so we don't hit index out of bounds
+  # errors
+  # Is this right though?
+  _resize_pattern!(pattern, pattern.max_entries[1], max(n_total_dofs_1, n_total_dofs_2))
 
+  (; Is, Js, unknown_dofs) = pattern
   ids_1 = reshape(1:n_total_dofs_1, ND1, NN1)
   ids_2 = reshape(1:n_total_dofs_2, ND2, NN2)
   n = 1
-  for b in 1:n_blocks
+  for b in 1:num_blocks(fspace_1)
     for e in 1:num_elements(fspace_1, b)
       conn_1 = connectivity(fspace_1, e, b)
       conn_2 = connectivity(fspace_2, e, b)
@@ -100,50 +121,26 @@ function SparseMatrixPattern(dof_1::DofManager, dof_2::DofManager)
       end
     end
   end
+  return nothing
+end
 
-  # create caches
-  # TODO not sure what to do for klasttouch and csrrowptr
-  # so making it the maximum size so we don't hit index out of bounds
-  # errors
-  # Is this right though?
-  n_total_dofs = max(n_total_dofs_1, n_total_dofs_2)
-  # hack above
-  klasttouch = zeros(Int64, n_total_dofs)
-  csrrowptr  = zeros(Int64, n_total_dofs + 1)
-  csrcolval  = zeros(Int64, length(Is))
-  csrnzval   = zeros(Float64, length(Is))
-
-  csccolptr          = Vector{Int64}(undef, 0)
-  cscrowval          = Vector{Int64}(undef, 0)
-  cscnzval_mass      = Vector{Float64}(undef, 0)
-  cscnzval_stiffness = Vector{Float64}(undef, 0)
-
-  # set permutation — pack (row, col) into one Int64 key so sortperm takes the
-  # integer radix-sort path instead of an O(N log N) tuple comparison sort.
-  # DOF indices are << 2^32, so the packed key preserves (i, j) lexicographic
-  # order and (sortperm being stable) yields an identical permutation.
-  ks = map((i, j) -> (Int64(i) << 32) | Int64(j), Is, Js)
-  permutation = sortperm(ks)
-
-  pattern = SparseMatrixPattern(
-    Is, Js, 
-    unknown_dofs, 
-    block_start_indices, [n_entries],
-    # cache arrays
-    klasttouch, csrrowptr, csrcolval, csrnzval,
-    # additional cache arrays
-    csccolptr, cscrowval, cscnzval_mass, cscnzval_stiffness,
-    permutation
-  )
-
-  return pattern
+function _resize_pattern!(pattern::SparseMatrixPattern, n_entries, n_dofs)
+  resize!(pattern.Is, n_entries)
+  resize!(pattern.Js, n_entries)
+  resize!(pattern.unknown_dofs, n_entries)
+  resize!(pattern.klasttouch, n_dofs)
+  resize!(pattern.csrrowptr, n_dofs + 1)
+  # TODO Not sure about below 2 sizes
+  resize!(pattern.csrcolval, n_entries)
+  resize!(pattern.csrnzval, n_entries)
+  return nothing
 end
 
 function KA.get_backend(pattern::SparseMatrixPattern)
   return KA.get_backend(pattern.Is)
 end
 
-function block_view(storage::AbstractVector, pattern::SparseMatrixPattern, b::Int)
+function block_view(storage::AbstractVector, pattern::AbstractMatrixPattern, b::Int)
   return _block_view(storage, pattern.block_start_indices, b)
 end
 
@@ -160,6 +157,8 @@ end
 end
 
 num_entries(s::SparseMatrixPattern) = length(s.Is)
+# a matrix free placeholder has no blocks
+_is_empty_pattern(s::SparseMatrixPattern) = isempty(s.block_start_indices)
 
 # NOTE this methods assumes that dof is up to date
 # NOTE this method also only resizes unknown_dofs
@@ -204,9 +203,8 @@ function _update_dofs!(
     end
   end
 
-  resize!(pattern.Is, n_entries)
-  resize!(pattern.Js, n_entries)
-  resize!(pattern.unknown_dofs, n_entries)
+  # TODO check this sizing
+  _resize_pattern!(pattern, n_entries, max(n_total_dofs_1, n_total_dofs_2))
 
   # as a safety measure to check later
   fill!(pattern.Is, 0)
@@ -237,23 +235,6 @@ function _update_dofs!(
     end
   end
 
-  # TODO check this sizing
-  n_total_dofs = max(n_total_dofs_1, n_total_dofs_2)
-  resize!(pattern.klasttouch, n_total_dofs)
-  resize!(pattern.csrrowptr, n_total_dofs + 1)
-  # TODO Not sure about below 2 sizes
-  resize!(pattern.csrcolval, length(pattern.Is))
-  resize!(pattern.csrnzval, length(pattern.Is))
-
-  # Pack (row, col) into one Int64 key so sortperm takes the integer radix-sort
-  # path instead of an O(N log N) tuple comparison sort.  DOF indices are
-  # << 2^32, so the packed key preserves (i, j) lexicographic order and
-  # (sortperm being stable) yields an identical permutation.
-  ks = map((i, j) -> (Int64(i) << 32) | Int64(j), pattern.Is, pattern.Js)
-  permutation = sortperm(ks)
-  resize!(pattern.permutation, length(permutation))
-  pattern.permutation .= permutation
-
   return nothing
 end
 
@@ -282,50 +263,7 @@ function _sym_to_sparse_matrix_type(sym::Symbol)
 end
 
 # some low level sparse matrix type helpers
-function _coo_matrix(pattern::SparseMatrixPattern, dof, storage)
-  backend = KA.get_backend(pattern)
-  return _coo_matrix(backend, pattern, dof, storage)
-end
-
-function _coo_matrix(backend::KA.Backend, pattern::SparseMatrixPattern, dof, storage)
-  constructor = _coo_matrix_constructor(backend)
-
-  if FiniteElementContainers._is_condensed(dof)
-    n_dofs = length(dof)
-  else
-    n_dofs = length(dof.unknown_dofs)
-  end
-
-  rows, cols = pattern.Is, pattern.Js
-  perm = pattern.permutation
-  vals = storage[pattern.unknown_dofs]
-  return constructor(
-    rows[perm], cols[perm], vals[perm],
-    (n_dofs, n_dofs), length(pattern.Is)
-  )
-end
-
-# TODO could add SparseMatricsCOO.jl as a package to support this
-function _coo_matrix(::KA.CPU, ::SparseMatrixPattern, dof, storage)
-  @assert false "Currently unsupported"
-end
-
-function _coo_matrix_constructor(backend::KA.Backend) 
-  @assert false "Need to implement for $backend"
-end
-
-function _csc_matrix(pattern::SparseMatrixPattern, dof, coo_storage, csc_storage)
-  backend = KA.get_backend(pattern)
-  return _csc_matrix(backend, pattern, dof, coo_storage, csc_storage)
-end
-
-function _csc_matrix(backend::KA.Backend, pattern::SparseMatrixPattern, dof, coo_storage, csc_storage)
-  coo = _coo_matrix(backend, pattern, dof, coo_storage)
-  constructor = _csc_matrix_constructor(backend)
-  return constructor(coo)
-end
-
-function _csc_matrix(::KA.CPU, pattern::SparseMatrixPattern, dof, coo_storage, csc_storage)
+function _csc_matrix(pattern::SparseMatrixPattern, coo_storage, csc_storage)
   return @views SparseArrays.sparse!(
     pattern.Is, pattern.Js, coo_storage[pattern.unknown_dofs],
     length(pattern.klasttouch), length(pattern.klasttouch), +, pattern.klasttouch,
@@ -334,30 +272,178 @@ function _csc_matrix(::KA.CPU, pattern::SparseMatrixPattern, dof, coo_storage, c
   )
 end
 
-function _csc_matrix_constructor(backend::KA.Backend)
+# TODO eventually write kernels to do this without going to csc first
+function _csr_matrix(pattern::SparseMatrixPattern, coo_storage, csc_storage)
+  return SparseMatrixCSR(_csc_matrix(pattern, coo_storage, csc_storage))
+end
+
+# TODO could add SparseMatricsCOO.jl as a package to support this
+function _sparse_matrix(::SparseMatrixPattern, ::COOMatrix, coo_storage, nzval)
+  @assert false "Currently unsupported"
+end
+
+function _sparse_matrix(pattern::SparseMatrixPattern, ::CSCMatrix, coo_storage, nzval)
+  return _csc_matrix(pattern, coo_storage, nzval)
+end
+
+function _sparse_matrix(pattern::SparseMatrixPattern, ::CSRMatrix, coo_storage, nzval)
+  return _csr_matrix(pattern, coo_storage, nzval)
+end
+
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Fixed CSC or CSR sparsity pattern with duplicate entries merged. This is what a
+```SparseMatrixPattern``` becomes on a GPU. Nonzero ```i``` is the sum of the
+element level entries ```sources[offsets[i]:offsets[i + 1] - 1]```, so new
+values only require refilling ```nzval_mass``` or ```nzval_stiffness```.
+
+Indices are ```Int32``` since that is what the GPU sparse libraries use.
+"""
+struct CompressedMatrixPattern{
+  I <: AbstractArray{Int32, 1},
+  R <: AbstractArray{Float64, 1}
+} <: AbstractMatrixPattern
+  ptr::I
+  inds::I
+  offsets::I
+  sources::I
+  block_start_indices::Vector{Int}
+  max_entries::Vector{Int}
+  # allocated on first use
+  nzval_mass::R
+  nzval_stiffness::R
+end
+
+"""
+$(TYPEDSIGNATURES)
+Merge the duplicate entries of ```pattern``` for a square matrix with
+```n_dofs``` rows, by column for ```CSCMatrix``` and by row otherwise.
+"""
+function CompressedMatrixPattern(
+  pattern::SparseMatrixPattern, n_dofs::Int, type::AbstractSparseMatrixType
+)
+  outer, inner = type isa CSCMatrix ? (pattern.Js, pattern.Is) : (pattern.Is, pattern.Js)
+
+  # stable, so this orders by the outer index and then the inner one
+  perm = _counting_sortperm(outer, _counting_sortperm(inner, eachindex(inner), n_dofs), n_dofs)
+
+  n_entries = length(perm)
+  ptr = zeros(Int32, n_dofs + 1)
+  inds = Vector{Int32}(undef, n_entries)
+  offsets = Vector{Int32}(undef, n_entries + 1)
+  sources = Vector{Int32}(undef, n_entries)
+  nz, last_outer, last_inner = 0, 0, 0
+  for (k, p) in enumerate(perm)
+    o, i = outer[p], inner[p]
+    if o != last_outer || i != last_inner
+      nz += 1
+      inds[nz] = i
+      offsets[nz] = k
+      ptr[o + 1] += 1
+      last_outer, last_inner = o, i
+    end
+    sources[k] = pattern.unknown_dofs[p]
+  end
+  resize!(inds, nz)
+  resize!(offsets, nz + 1)
+  offsets[end] = n_entries + 1
+  ptr[1] = 1
+  cumsum!(ptr, ptr)
+
+  return CompressedMatrixPattern(
+    ptr, inds, offsets, sources,
+    pattern.block_start_indices, pattern.max_entries,
+    zeros(0), zeros(0)
+  )
+end
+
+# stably reorder perm by keys, which are in 1:n_keys
+function _counting_sortperm(keys, perm, n_keys)
+  next = zeros(Int, n_keys + 1)
+  for key in keys
+    next[key + 1] += 1
+  end
+  next[1] = 1
+  cumsum!(next, next)
+  sorted = Vector{Int32}(undef, length(perm))
+  for p in perm
+    key = keys[p]
+    sorted[next[key]] = p
+    next[key] += 1
+  end
+  return sorted
+end
+
+KA.get_backend(pattern::CompressedMatrixPattern) = KA.get_backend(pattern.ptr)
+_is_empty_pattern(::CompressedMatrixPattern) = false
+num_entries(pattern::CompressedMatrixPattern) = length(pattern.sources)
+
+_mass_values(pattern::SparseMatrixPattern) = pattern.cscnzval_mass
+_mass_values(pattern::CompressedMatrixPattern) = pattern.nzval_mass
+_stiffness_values(pattern::SparseMatrixPattern) = pattern.cscnzval_stiffness
+_stiffness_values(pattern::CompressedMatrixPattern) = pattern.nzval_stiffness
+
+function _update_dofs!(::CompressedMatrixPattern, args...)
+  error("Boundary conditions must be set before moving the assembler to a GPU.")
+end
+
+function _refill_values!(nzval, pattern::CompressedMatrixPattern, coo_storage)
+  (; inds, offsets, sources) = pattern
+  if length(nzval) != length(inds)
+    resize!(nzval, length(inds))
+  end
+  fec_foreach(nzval) do i
+    @inbounds begin
+      val = zero(eltype(nzval))
+      for k in offsets[i]:offsets[i + 1] - one(Int32)
+        val += coo_storage[sources[k]]
+      end
+      nzval[i] = val
+    end
+  end
+  return nothing
+end
+
+function _sparse_matrix(
+  pattern::CompressedMatrixPattern, type::AbstractSparseMatrixType, coo_storage, nzval
+)
+  _refill_values!(nzval, pattern, coo_storage)
+  return _compressed_matrix(KA.get_backend(pattern), type, pattern, nzval)
+end
+
+function _compressed_matrix(backend::KA.Backend, ::CSCMatrix, pattern, nzval)
+  n = length(pattern.ptr) - 1
+  return _csc_matrix_constructor(backend)(pattern.ptr, pattern.inds, nzval, (n, n))
+end
+
+function _compressed_matrix(backend::KA.Backend, ::CSRMatrix, pattern, nzval)
+  n = length(pattern.ptr) - 1
+  return _csr_matrix_constructor(backend)(pattern.ptr, pattern.inds, nzval, (n, n))
+end
+
+function _compressed_matrix(backend::KA.Backend, ::COOMatrix, pattern, nzval)
+  csr = _compressed_matrix(backend, CSRMatrix(), pattern, nzval)
+  return _coo_matrix_constructor(backend)(csr)
+end
+
+function _coo_matrix_constructor(backend::KA.Backend)
   @assert false "Need to implement for $backend"
 end
 
-function _csr_matrix(pattern::SparseMatrixPattern, dof, coo_storage, csc_storage)
-  backend = KA.get_backend(pattern)
-  return _csr_matrix(backend, pattern, dof, coo_storage, csc_storage)
-end
-
-function _csr_matrix(backend::KA.Backend, pattern::SparseMatrixPattern, dof, coo_storage, csc_storage)
-  coo = _coo_matrix(backend, pattern, dof, coo_storage)
-  constructor = _csr_matrix_constructor(backend)
-  return constructor(coo)
-end
-
-# TODO eventually write kernels to do this without going to csc first
-function _csr_matrix(backend::KA.CPU, pattern::SparseMatrixPattern, dof, coo_storage, csc_storage)
-  csc = _csc_matrix(backend, pattern, dof, coo_storage, csc_storage)
-  return SparseMatrixCSR(csc)
+function _csc_matrix_constructor(backend::KA.Backend)
+  @assert false "Need to implement for $backend"
 end
 
 function _csr_matrix_constructor(backend::KA.Backend)
   @assert false "Need to implement for $backend"
 end
+
+# for an assembler brought back from a GPU
+_csc_matrix_constructor(::KA.CPU) =
+  (ptr, inds, nzval, dims) -> SparseMatrixCSC(dims..., ptr, inds, nzval)
+_csr_matrix_constructor(::KA.CPU) =
+  (ptr, inds, nzval, dims) -> SparseMatrixCSR{1}(dims..., ptr, inds, nzval)
 
 struct SparseVectorPattern{
   I <: AbstractArray{Int, 1}

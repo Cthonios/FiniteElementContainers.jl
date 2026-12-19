@@ -38,34 +38,24 @@ FEC._colval(A::GPUArrays.AbstractGPUSparseMatrixCSR) = A.colVal
 FEC._rowptr(A::GPUArrays.AbstractGPUSparseMatrixCSR) = A.rowPtr
 
 function FEC.__sptrace(backend::KA.Backend, A::GPUArrays.AbstractGPUSparseMatrixCSC)
-    diagA = KA.zeros(backend, eltype(A), size(A, 2))
-    colptr = SparseArrays.getcolptr(A)
-    rowvals = SparseArrays.rowvals(A)
-    nz = SparseArrays.nonzeros(A)
-    FEC.fec_foraxes(A, 2) do j
-        col_start = colptr[j]
-        col_end   = colptr[j + 1] - 1
-        for k in col_start:col_end
-            if rowvals[k] == j
-                diagA[j] = nz[k]
-            end
-        end
-    end
-    return reduce(+, diagA)
+    return _compressed_trace(
+        backend, SparseArrays.getcolptr(A), SparseArrays.rowvals(A), SparseArrays.nonzeros(A)
+    )
 end
 
 function FEC.__sptrace(backend::KA.Backend, A::GPUArrays.AbstractGPUSparseMatrixCSR)
-    diagA = KA.zeros(backend, eltype(A), size(A, 1))
-    rowptr = A.rowPtr
-    colvals = A.colVal
-    nz = SparseArrays.nonzeros(A)
+    return _compressed_trace(
+        backend, FEC._rowptr(A), FEC._colval(A), SparseArrays.nonzeros(A)
+    )
+end
 
-    FEC.fec_foraxes(A, 1) do i
-        row_start = rowptr[i]
-        row_end   = rowptr[i + 1] - 1
-        for k in row_start:row_end
-            if colvals[k] == i
-                diagA[i] = nz[k]
+# the same for CSC and CSR since a matrix and its transpose have equal traces
+function _compressed_trace(backend, ptr, inds, nz)
+    diagA = KA.zeros(backend, eltype(nz), length(ptr) - 1)
+    FEC.fec_foreach(diagA) do i
+        for k in ptr[i]:ptr[i + 1] - 1
+            if inds[k] == i
+                diagA[i] += nz[k]
             end
         end
     end

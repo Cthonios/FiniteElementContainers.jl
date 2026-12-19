@@ -12,12 +12,14 @@ struct SparseMatrixAssembler{
   IV           <: AbstractArray{Int, 1},
   RV           <: AbstractArray{Float64, 1},
   Var          <: AbstractFunction,
-  FieldStorage
+  FieldStorage,
+  MatrixPattern <: AbstractMatrixPattern
 } <: AbstractAssembler
   dof::DofManager{Condensed, Int, IV, Var}
-  matrix_pattern::SparseMatrixPattern{IV, RV}
+  matrix_pattern::MatrixPattern
   vector_pattern::SparseVectorPattern{IV}
   constraint_storage::RV
+  # empty until first read
   mass_storage::RV
   residual_storage::FieldStorage
   residual_unknowns::RV
@@ -41,7 +43,8 @@ struct SparseMatrixAssembler{
     new{
       Condensed, SparseMatrixType, UseInPlaceMethods, UseSparseVec,
       _ids_type(dof), typeof(residual_storage.data),
-      typeof(dof.var), typeof(stiffness_action_storage)
+      typeof(dof.var), typeof(stiffness_action_storage),
+      typeof(matrix_pattern)
     }(
       dof, matrix_pattern, vector_pattern,
       constraint_storage,
@@ -85,7 +88,7 @@ function SparseMatrixAssembler{SparseMatrixType, UseInPlaceMethods, UseSparseVec
   # global matrix (e.g. central difference, L-BFGS).  Calling assemble_matrix!
   # on such an assembler errors with a clear message; the mass/stiffness
   # accessors return a zero sparse matrix of the correct shape.
-  matrix_pattern = matrix_free ? _empty_matrix_pattern(dof) : SparseMatrixPattern(dof, dof)
+  matrix_pattern = matrix_free ? _empty_matrix_pattern(dof) : _unbuilt_matrix_pattern(dof, dof)
   vector_pattern = SparseVectorPattern(dof)
 
   ND, NN = size(dof)
@@ -93,8 +96,8 @@ function SparseMatrixAssembler{SparseMatrixType, UseInPlaceMethods, UseSparseVec
   constraint_storage = zeros(n_total_dofs)
   constraint_storage[dof.dirichlet_dofs] .= 1.
 
-  n_matrix_entries = matrix_free ? 0 : num_entries(matrix_pattern)
-  mass_storage = zeros(n_matrix_entries)
+  n_matrix_entries = matrix_pattern.max_entries[1]
+  mass_storage = zeros(0)
   residual_storage = create_field(dof)
   residual_unknowns = create_unknowns(dof)
   stiffness_storage = zeros(n_matrix_entries)
@@ -152,14 +155,42 @@ function _empty_matrix_pattern(dof::DofManager)
     similar(dof.unknown_dofs, 0),  # csccolptr
     similar(dof.unknown_dofs, 0),  # cscrowval
     Float64[],                     # cscnzval_mass
-    Float64[],                     # cscnzval_stiffness
-    similar(dof.unknown_dofs, 0)   # permutation
+    Float64[]                      # cscnzval_stiffness
   )
 end
 
 # True if this assembler was constructed with matrix_free=true: the sparsity
 # pattern and matrix-value buffers are empty and assemble_matrix! is forbidden.
-_is_matrix_free(asm::SparseMatrixAssembler) = isempty(asm.matrix_pattern.Is)
+_is_matrix_free(asm::SparseMatrixAssembler) = _is_empty_pattern(getfield(asm, :matrix_pattern))
+
+# mass_storage and matrix_pattern are set up the first time they are read
+@inline function Base.getproperty(asm::SparseMatrixAssembler, name::Symbol)
+  if name === :mass_storage
+    return _mass_storage(asm)
+  elseif name === :matrix_pattern
+    return _matrix_pattern(getfield(asm, :matrix_pattern), getfield(asm, :dof))
+  end
+  return getfield(asm, name)
+end
+
+_matrix_pattern(pattern::AbstractMatrixPattern, dof) = pattern
+
+function _matrix_pattern(pattern::SparseMatrixPattern, dof)
+  if _is_unbuilt(pattern)
+    _build_matrix_pattern!(pattern, dof, dof)
+  end
+  return pattern
+end
+
+function _mass_storage(asm::SparseMatrixAssembler)
+  storage = getfield(asm, :mass_storage)
+  n_entries = length(getfield(asm, :stiffness_storage))
+  if length(storage) != n_entries
+    resize!(storage, n_entries)
+    fill!(storage, zero(eltype(storage)))
+  end
+  return storage
+end
 
 """
 $(TYPEDSIGNATURES)
@@ -188,7 +219,7 @@ function as_matrix_free(asm::SparseMatrixAssembler)
     _empty_matrix_pattern(asm.dof),
     asm.vector_pattern,
     asm.constraint_storage,
-    similar(asm.mass_storage, 0),
+    similar(getfield(asm, :mass_storage), 0),
     asm.residual_storage,
     asm.residual_unknowns,
     asm.scalar_quadrature_storage,
@@ -278,7 +309,7 @@ function update_dofs!(assembler::AbstractAssembler, dirichlet_bcs::DirichletBCs,
       # no-op: matrix pattern stays empty
     else
       _update_dofs!(
-        assembler.matrix_pattern,
+        getfield(assembler, :matrix_pattern),
         assembler.dof, ddofs, pdofs_side_b,
         assembler.dof, ddofs, pdofs_side_b
       )
