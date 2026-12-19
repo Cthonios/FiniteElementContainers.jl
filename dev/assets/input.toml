@@ -1,0 +1,24 @@
+[mesh]
+dimension = 2
+"file path" = "square.g"
+"file type" = "exodus"
+
+[functions.zero]
+type = "scalar expression"
+expression = "0.0"
+variables = ["x", "y", "t"]
+
+[functions.heating]
+type = "vector expression"
+expressions = ["2 * pi^2 * sin(pi * x) * sin(pi * y)"]
+variables = ["x", "y", "t"]
+
+[["boundary conditions".dirichlet]]
+function = "zero"
+"side sets" = ["left", "right", "bottom", "top"]
+variables = ["u"]
+
+[["boundary conditions".source]]
+function = "heating"
+blocks = ["block_1"]
+variables = ["u"]
