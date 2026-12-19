@@ -689,3 +689,25 @@ Base.@propagate_inbounds function Base.setindex!(v::StateVariableFieldView{T, D}
     return nothing
 end
 Base.size(v::StateVariableFieldView) = (v.len,)
+
+######################################################################################################
+# BlockField
+######################################################################################################
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+One field per block row of a mixed problem, e.g. displacement and pressure. `field[i]` is the `i`th one.
+"""
+struct BlockField{F <: Tuple{AbstractField, Vararg{AbstractField}}}
+    fields::F
+end
+
+Base.eltype(field::BlockField) = eltype(first(field.fields))
+Base.getindex(field::BlockField, i::Int) = field.fields[i]
+Base.length(field::BlockField) = length(field.fields)
+KA.get_backend(field::BlockField) = KA.get_backend(first(field.fields))
+
+function Base.fill!(field::BlockField, v)
+    foreach(x -> fill!(x, v), field.fields)
+    return field
+end

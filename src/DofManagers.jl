@@ -171,11 +171,9 @@ function create_unknowns(dof::DofManager{Flag, IT, IDs, Var}, float_type = Float
     end
 end
 
-function create_unknowns(dof::Tuple)
-    # data = BlockedArray{Float64}(undef, map(length, dof) |> collect)
-    data = BlockedArray{Float64}(undef, map(x -> length(x.unknown_dofs), dof) |> collect)
-    fill!(data, zero(eltype(data)))
-    return data
+# one contiguous vector holding the unknowns of every field
+function create_unknowns(dof::Tuple, float_type = Float64)
+    return fec_dense_array(KA.get_backend(first(dof)), float_type, sum(_num_system_dofs, dof))
 end
 
 """
@@ -261,9 +259,8 @@ function update_dofs!(
     dof.periodic_side_b_dofs .= resolved_side_b
 
     # build unknown_dofs from the resolved side_b set
-    sorted_periodic_b = sort(resolved_side_b)
     dof.unknown_dofs .= 1:ND * NI
-    deleteat!(dof.unknown_dofs, union(sort(dirichlet_dofs), sorted_periodic_b))
+    deleteat!(dof.unknown_dofs, sort!(union(dirichlet_dofs, resolved_side_b)))
     @assert length(dof.dirichlet_dofs) + length(dof.periodic_side_b_dofs) + 
             length(dof.unknown_dofs) == ND * NI
 

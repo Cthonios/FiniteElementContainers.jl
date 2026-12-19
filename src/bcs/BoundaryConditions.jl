@@ -17,7 +17,13 @@ end
 _var_not_found_err() = throw(VariableNameNotFoundError())
 
 function _dof_index_from_var_name(dof, var_name)
-  var_names = names(dof.var)
+  index = _find_var_index(dof.var, var_name)
+  index === nothing && _var_not_found_err()
+  return index
+end
+
+function _find_var_index(var, var_name)
+  var_names = names(var)
 
   for i = 1:length(var_names)
       if var_names[i] == var_name
@@ -32,7 +38,7 @@ function _dof_index_from_var_name(dof, var_name)
       end
   end
 
-  _var_not_found_err()
+  return nothing
 end
 
 function _unique_sort_perm(array::AbstractArray{T, 1}) where T <: Number

@@ -16,8 +16,12 @@ assets = joinpath(@__DIR__, "src", "assets")
 moose = joinpath(@__DIR__, "..", "examples", "moose-tutorials-clone")
 for file in (
     joinpath(assets, "square.geo"),
+    joinpath(assets, "square_quads.geo"),
     joinpath(assets, "cooks_membrane.geo"),
+    joinpath(assets, "cooks_membrane_quadratic.geo"),
     joinpath(assets, "cube.geo"),
+    joinpath(assets, "channel.geo"),
+    joinpath(assets, "cylinder.geo"),
     joinpath(assets, "two_materials.geo"),
     joinpath(assets, "input.toml"),
     joinpath(moose, "ex01", "mug.e"),
@@ -51,7 +55,11 @@ makedocs(;
             "3 Coupled problem"              => "tutorials/3_coupled_problem.md",
             "4 Transient problem"            => "tutorials/4_transient_problem.md",
             "5 Solid mechanics"              => "tutorials/5_solid_mechanics.md",
-            "6 In-place kernels"             => "tutorials/6_in_place_kernels.md"
+            "6 In-place kernels"             => "tutorials/6_in_place_kernels.md",
+            "7 Mixed formulation"            => "tutorials/7_mixed_formulation.md",
+            "8 Cahn-Hilliard equation"       => "tutorials/8_cahn_hilliard_equation.md",
+            "9 Stokes flow"                  => "tutorials/9_stokes_flow.md",
+            "10 Navier-Stokes equations"     => "tutorials/10_navier_stokes_equations.md"
         ],
         "Manual"          => [
             "Setting up a problem" => [

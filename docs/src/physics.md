@@ -19,8 +19,13 @@ end
 | Parameter | Meaning | If nonzero, implement |
 |:--|:--|:--|
 | `NF` | fields per node | |
-| `NP` | material properties | `create_properties(physics)` |
+| `NP` | material properties | nothing, pass the values to [`create_parameters`](@ref) |
 | `NS` | state variables per quadrature point | `create_initial_state(physics)` |
+
+!!! tip "Keep properties out of the physics"
+    Store only what defines the equations in the struct, e.g. a formulation or a source function. Pass the values of material properties as
+    `props`, so that they can differ between blocks and elements, see [Parameters](@ref). To convert them from other constants, you can define a
+    method `create_properties(physics, inputs)` as in [Tutorial 5](@ref "Tutorial 5: Solid mechanics").
 
 ## Kernels
 
@@ -97,10 +102,8 @@ using ForwardDiff
 using LinearAlgebra
 
 struct Conduction <: AbstractPhysics{1, 1, 1}
-    conductivity::Float64
 end
 
-FiniteElementContainers.create_properties(physics::Conduction) = [physics.conductivity]
 FiniteElementContainers.create_initial_state(::Conduction) = [0.0]
 
 @inline function FiniteElementContainers.energy(
@@ -140,14 +143,15 @@ end
 
 mesh = StructuredMesh("quad", (0.0, 0.0), (1.0, 1.0), (5, 5))
 u = ScalarFunction(FunctionSpace(mesh, H1Field, Lagrange), "u")
-physics = Conduction(3.0)
+physics = Conduction()
+props = [3.0] # conductivity
 dbcs = [
     DirichletBC("u", (x, t) -> 0.0; sideset_name = "left"),
     DirichletBC("u", (x, t) -> t; sideset_name = "right")
 ]
 asm = SparseMatrixAssembler(u)
 p = create_parameters(
-    mesh, asm, physics, create_properties(physics);
+    mesh, asm, physics, props;
     dirichlet_bcs = dbcs, times = TimeStepper(0.0, 2.0, 2)
 )
 integrator = QuasiStaticIntegrator(NewtonSolver(DirectLinearSolver(asm)))

@@ -182,7 +182,7 @@ function _matrix_pattern(pattern::SparseMatrixPattern, dof)
   return pattern
 end
 
-function _mass_storage(asm::SparseMatrixAssembler)
+function _mass_storage(asm::AbstractAssembler)
   storage = getfield(asm, :mass_storage)
   n_entries = length(getfield(asm, :stiffness_storage))
   if length(storage) != n_entries

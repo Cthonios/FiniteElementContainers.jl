@@ -20,7 +20,12 @@ const gmsh_to_exo = Dict{String, String}(
     "Triangle 3"      => "Tri3",
     "Triangle 6"      => "Tri6",
     "Tetrahedron 4"   => "Tet4",
+    "Tetrahedron 10"  => "Tetra10",
     "Hexahedron 8"    => "Hex8",
+)
+# nodes in the Exodus order, for the types that gmsh numbers differently
+const gmsh_node_order = Dict{String, Vector{Int}}(
+    "Tetrahedron 10" => [1, 2, 3, 4, 5, 6, 7, 8, 10, 9]
 )
 const gmsh_local_sides = Dict{String, Vector{Vector{Int}}}(
     # 2D: edges of Tri3 / Quad4 -- matches FiniteElementContainers._create_local_edges
@@ -32,7 +37,8 @@ const gmsh_local_sides = Dict{String, Vector{Vector{Int}}}(
     "Hexahedron 8"    => [[1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7],
                           [1, 5, 8, 4], [1, 4, 3, 2], [5, 6, 7, 8]],
     "Tetrahedron 4"   => [[1, 2, 4], [2, 3, 4], [1, 4, 3], [1, 3, 2]],
-
+    # vertices are enough to identify a face
+    "Tetrahedron 10"  => [[1, 2, 4], [2, 3, 4], [1, 4, 3], [1, 3, 2]],
 )
 
 # gmsh boundary element type names that can appear as the *boundary*
@@ -40,7 +46,7 @@ const gmsh_local_sides = Dict{String, Vector{Vector{Int}}}(
 # to expect / sanity check; the actual matching is purely by node-set.
 const gmsh_boundary_types_by_dim = Dict{Int, Vector{String}}(
     1 => ["Line 2", "Line 3"],
-    2 => ["Triangle 3", "Quadrilateral 4"],
+    2 => ["Triangle 3", "Triangle 6", "Quadrilateral 4"],
 )
 
 """
@@ -91,7 +97,7 @@ function FiniteElementContainers.element_blocks(mesh::GmshFile)
             elem_tags = convert(Vector{Int}, elem_tags[1])
             el_type, _, _, num_nodes, _, _ = gmsh.model.mesh.getElementProperties(ent_type[1]) 
             conn = reshape(node_tags, Int(num_nodes), length(node_tags) ÷ num_nodes)
-            push!(temp_conns, conn)
+            push!(temp_conns, conn[get(gmsh_node_order, el_type, axes(conn, 1)), :])
             push!(temp_el_types, el_type)
             push!(temp_elem_tags, elem_tags)
         end
@@ -172,6 +178,10 @@ end
 # sides have at most 4 nodes, shorter ones are padded with zeros
 const SideKey = NTuple{4, Int}
 
+# nodes of a boundary element with n nodes used to find its parent, the
+# vertices for a quadratic triangle
+_key_nodes(n::Int) = Base.OneTo(n == 6 ? 3 : n)
+
 # The sorted nodes of a side. A boundary element and the matching side of its
 # parent have the same nodes but not necessarily in the same order.
 function _side_key(conn, side)
@@ -194,7 +204,7 @@ the nodes of one boundary element per column. The parents are keyed by
 
 Works for both:
 - `dim == 2`: boundary = edges of Tri3 / Quad4
-- `dim == 3`: boundary = faces of Tet4 / Hex8
+- `dim == 3`: boundary = faces of Tet4 / Tet10 / Hex8
 
 Only element sides whose nodes are all on the boundary are looked up, since
 few sides of a mesh are in a side set.
@@ -207,9 +217,10 @@ function _find_boundary_parents(dim::Int, boundary_conns::Vector{Matrix{Int}})
     on_boundary = falses(maximum(c -> maximum(c; init = 0), boundary_conns; init = 0))
     for conns in boundary_conns
         # no supported side has more nodes
-        size(conns, 1) > 4 && continue
+        side = _key_nodes(size(conns, 1))
+        length(side) > 4 && continue
         for conn in eachcol(conns)
-            parents[_side_key(conn, axes(conns, 1))] = (0, 0)
+            parents[_side_key(conn, side)] = (0, 0)
             on_boundary[conn] .= true
         end
     end
@@ -252,10 +263,10 @@ shared nodes, using `_find_boundary_parents`, to recover the
 (element, side) pairs Exodus-style side sets require.
 
 Supports:
-- 2D meshes (boundary = linear edges of Tri3 / Quad4)
-- 3D meshes (boundary = linear faces of Tet4 / Hex8)
+- 2D meshes (boundary = edges of Tri3 / Tri6 / Quad4 / Quad9)
+- 3D meshes (boundary = faces of Tet4 / Tet10 / Hex8)
 
-Higher-order parent elements (e.g. Quad9) are not yet supported and will
+Other parent elements (e.g. Hex27) are not yet supported and will
 produce a warning + skipped boundary elements rather than a hard failure.
 """
 function FiniteElementContainers.sidesets(mesh::GmshFile)
@@ -304,7 +315,8 @@ function FiniteElementContainers.sidesets(mesh::GmshFile)
 
         for (bnd_type, conns) in blocks
             for conn in eachcol(conns)
-                parent_tag, side_num = length(conn) > 4 ? (0, 0) : parents[_side_key(conn, eachindex(conn))]
+                side = _key_nodes(length(conn))
+                parent_tag, side_num = length(side) > 4 ? (0, 0) : parents[_side_key(conn, side)]
                 if parent_tag == 0
                     @warn "Could not find a parent element for boundary $(bnd_type) with nodes $conn in sideset \"$name\"; skipping this boundary element"
                     continue

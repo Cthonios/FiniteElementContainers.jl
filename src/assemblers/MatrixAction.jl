@@ -32,7 +32,7 @@ function assemble_matrix_free_action!(
   U_old = p.field_old
   V = p.hvp_scratch_field
   _update_for_assembly!(p, dof, Uu, Vu)
-  conns = fspace.elem_conns
+  conns = connectivity(fspace)
   backend = KA.get_backend(storage)
   for color in 1:num_colors(fspace)
     foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
@@ -52,21 +52,21 @@ function assemble_matrix_free_action!(
 end
 
 function _assemble_block_matrix_free_action!(
-  field::AbstractField,
+  field::Union{AbstractField, BlockField},
   func_action::F,
   b::Int,
   physics::AbstractPhysics,
   t::T, Δt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  block_elem_ids, conns_all, ref_fe::ReferenceFE, 
-  X::AbstractField, U::Solution, U_old::Solution, V::Solution;
+  block_elem_ids, conns_all, ref_fe::RefFEOrRefFEs, 
+  X::FieldOrFields, U::Solution, U_old::Solution, V::Solution;
   gpu_block_size = 256
 ) where {
   F        <: Function,
   T        <: Number,
-  Solution <: AbstractField
+  Solution <: FieldOrFields
 }
-  conns = conns_all.data
+  conns = _connectivity_data(conns_all)
   coffset = block_offset(conns_all, b)
   foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
@@ -93,12 +93,12 @@ end
   state_old, state_new, e, b, props_el, U
 )
   Kv_el = _element_scratch(AssembledVector(), ref_fe, U)
-  for q in 1:num_cell_quadrature_points(ref_fe)
+  for q in 1:_num_quadrature_points(ref_fe)
     interps = _cell_interpolants(ref_fe, q)
     state_old_q = state_variables(state_old, q, e, b)
     state_new_q = state_variables(state_new, q, e, b)
     Kv_q = func_action(physics, interps, x_el, t, Δt, u_el, u_el_old, v_el, state_old_q, state_new_q, props_el)
-    Kv_el = Kv_el + Kv_q
+    Kv_el = _accumulate_q_value(AssembledVector(), U, Kv_q, Kv_el, q, e)
   end
   return Kv_el
 end
@@ -149,7 +149,7 @@ function assemble_matrix_free_action_full!(
   U_old = p.field_old
   V = p.hvp_scratch_field
   _update_for_assembly_full!(p, U_full, v_full)
-  conns = fspace.elem_conns
+  conns = connectivity(fspace)
   backend = KA.get_backend(storage)
   for color in 1:num_colors(fspace)
     foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
@@ -211,7 +211,7 @@ function assemble_matrix_action!(
   U_old = p.field_old
   V = p.hvp_scratch_field
   _update_for_assembly!(p, dof, Uu, Vu)
-  conns = fspace.elem_conns
+  conns = connectivity(fspace)
   return_type = AssembledMatrix()
   backend = KA.get_backend(storage)
   for color in 1:num_colors(fspace)
@@ -246,22 +246,22 @@ function assemble_matrix_action!(
 end
 
 function _assemble_block_matrix_action!(
-  field::AbstractField, 
+  field::Union{AbstractField, BlockField}, 
   func::F,
   b::Int,
   physics::AbstractPhysics,
   t::T, Δt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  block_elem_ids, conns_all, ref_fe::ReferenceFE,
-  X::AbstractField, U::Solution, U_old::Solution, V::Solution,
+  block_elem_ids, conns_all, ref_fe::RefFEOrRefFEs,
+  X::FieldOrFields, U::Solution, U_old::Solution, V::Solution,
   return_type;
   gpu_block_size = 256
 ) where {
   F        <: Function,
   T        <: Number,
-  Solution <: AbstractField
+  Solution <: FieldOrFields
 }
-  conns = conns_all.data
+  conns = _connectivity_data(conns_all)
   coffset = block_offset(conns_all, b)
   foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
@@ -270,7 +270,7 @@ function _assemble_block_matrix_action!(
     K_el = _element_quantity(
       assembly_granularity(physics), return_type, field, func, physics, ref_fe,
       x_el, t, Δt, u_el, u_el_old, state_old, state_new, e, b, props_el, U)
-    Kv_el = K_el * v_el
+    Kv_el = _element_matvec(K_el, v_el)
 
     _assemble_element!(field, Kv_el, conn, e)
   end
@@ -283,15 +283,15 @@ function _assemble_block_matrix_action!(
   physics::AbstractPhysics,
   t::T, Δt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  block_elem_ids, conns_all, ref_fe::ReferenceFE,
-  X::AbstractField, U::Solution, U_old::Solution, V::Solution;
+  block_elem_ids, conns_all, ref_fe::RefFEOrRefFEs,
+  X::FieldOrFields, U::Solution, U_old::Solution, V::Solution;
   gpu_block_size = 256
 ) where {
   F        <: Function,
   T        <: Number,
-  Solution <: AbstractField
+  Solution <: FieldOrFields
 }
-  conns = conns_all.data
+  conns = _connectivity_data(conns_all)
   coffset = block_offset(conns_all, b)
   foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)

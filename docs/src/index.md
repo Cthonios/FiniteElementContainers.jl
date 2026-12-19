@@ -97,6 +97,9 @@ Exodus meshes (`.g`, `.e`, `.exo`) work out of the box.
 
 - New to the package? Read [Getting started](@ref), then the tutorials in order.
 - Want faster kernels? See [Tutorial 6](@ref "Tutorial 6: In-place kernels").
+- Solving for several fields with different elements? See [Tutorial 7](@ref "Tutorial 7: Mixed formulation").
+- Interested in fluids? See [Tutorial 9](@ref "Tutorial 9: Stokes flow with an iterative solver") and
+  [Tutorial 10](@ref "Tutorial 10: Navier-Stokes equations").
 - Have an error you don't understand? See [Troubleshooting](@ref).
 - Writing your own equations? See [Physics](@ref) for the kernel interface and
   [Boundary conditions](@ref) for the sign conventions.

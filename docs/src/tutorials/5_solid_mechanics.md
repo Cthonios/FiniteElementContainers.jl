@@ -9,7 +9,8 @@ You will learn how to
 - solve for a displacement vector,
 - use a formulation to write one kernel for plane strain and 3D,
 - get stress and tangent by differentiating a strain energy,
-- apply a traction and check the result against a benchmark.
+- apply a traction and check the result against a benchmark,
+- give every element its own material properties.
 
 ## The problem
 
@@ -35,7 +36,7 @@ The kernel only contains the first integral. The second is a boundary condition.
 
 The physics stores a *formulation*, which relates the 2D or 3D finite element quantities to 3D
 tensors. The number of fields `NF` is taken from it: two for `PlaneStrain()` and three for
-`ThreeDimensional()`. The material has two properties.
+`ThreeDimensional()`. The material has two properties, ``\lambda`` and ``\mu``. They are not part of the physics.
 
 ```@example mechanics
 using FiniteElementContainers
@@ -47,12 +48,10 @@ struct LinearElasticity{
     NF, Form <: AbstractElementFormulation{<:Any, NF}
 } <: AbstractPhysics{NF, 2, 0}
     formulation::Form
-    E::Float64
-    ν::Float64
 end
 
-function FiniteElementContainers.create_properties(physics::LinearElasticity)
-    (; E, ν) = physics
+function FiniteElementContainers.create_properties(::LinearElasticity, inputs)
+    (; E, ν) = inputs
     λ = E * ν / ((1 + ν) * (1 - 2ν))
     μ = E / (2 * (1 + ν))
     return [λ, μ]
@@ -65,6 +64,9 @@ function strain_energy(∇u, props)
 end
 nothing # hide
 ```
+
+`create_properties(physics, inputs)` converts the constants you would look up in a table to the ones the kernels use. It is optional: the
+properties are just a vector of `NP` numbers.
 
 `Tensors.jl` differentiates the energy: once for the stress and twice for the tangent.
 
@@ -143,8 +145,8 @@ gives the same in-plane solution with ``E' = E(1 + 2\nu)/(1 + \nu)^2 = 15/16`` a
 ``\nu' = \nu/(1 + \nu) = 1/4``.
 
 ```@example mechanics
-physics = LinearElasticity(PlaneStrain(), 15 / 16, 1 / 4)
-props = create_properties(physics)
+physics = LinearElasticity(PlaneStrain())
+props = create_properties(physics, (E = 15 / 16, ν = 1 / 4))
 
 asm = SparseMatrixAssembler(u)
 p = create_parameters(
@@ -163,7 +165,7 @@ The reference value of the vertical displacement at the middle of the right side
 X = mesh.nodal_coords
 tip = argmin(n -> hypot(X[1, n] - 48, X[2, n] - 52), axes(X, 2))
 @assert isapprox(p.field[2, tip], 23.96; rtol = 1e-2) # hide
-p.field[2, tip]
+tip_uniform = p.field[2, tip]
 ```
 
 ```@example mechanics
@@ -177,6 +179,37 @@ ParaView recognizes `displ_x` and `displ_y` as a vector and can show the deforme
 
 ![Deformed membrane](assets/cooks_membrane.png)
 
+## Different properties in every element
+
+Because the physics does not contain the properties, each element can have its own without touching the kernels. Pass a matrix with one
+*column* per element for the block. Here a disk in the middle of the membrane is ten times stiffer:
+
+```@example mechanics
+conns = mesh.element_conns["membrane"]
+function young(e)
+    x, y = sum(X[:, conns[:, e]]; dims = 2) / size(conns, 1) # center of the element
+    return hypot(x - 24, y - 37) < 10 ? 10 * 15 / 16 : 15 / 16
+end
+element_props = stack(create_properties(physics, (E = young(e), ν = 1 / 4)) for e in axes(conns, 2))
+size(element_props)
+```
+
+Nothing else changes:
+
+```@example mechanics
+p = create_parameters(
+    mesh, asm, physics, Dict("membrane" => element_props);
+    dirichlet_bcs = dbcs, neumann_bcs = nbcs
+)
+integrator = QuasiStaticIntegrator(NewtonSolver(DirectLinearSolver(asm)))
+evolve!(integrator, p)
+@assert !integrator.failed[] && 10 < p.field[2, tip] < 0.98 * tip_uniform # hide
+tip_uniform, p.field[2, tip]
+```
+
+The stiff disk reduces the displacement. In the same way you can seed random properties or properties from a measurement. See
+[Parameters](@ref) for several blocks.
+
 ## The same physics in 3D
 
 Only the formulation, the mesh and the length of the vectors change. Here a cube is
@@ -185,7 +218,8 @@ stretched by 1 % while free to contract sideways, so the sides move by ``-0.01\,
 ```@example mechanics
 mesh = StructuredMesh("hex", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (4, 4, 4))
 u = VectorFunction(FunctionSpace(mesh, H1Field, Lagrange), "displ")
-physics = LinearElasticity(ThreeDimensional(), 1.0, 0.3)
+physics = LinearElasticity(ThreeDimensional())
+props = create_properties(physics, (E = 1.0, ν = 0.3))
 
 stretch(x, t) = 0.01
 dbcs = [
@@ -195,7 +229,7 @@ dbcs = [
     DirichletBC("displ_z", fixed; sideset_name = "back")
 ]
 asm = SparseMatrixAssembler(u)
-p = create_parameters(mesh, asm, physics, create_properties(physics); dirichlet_bcs = dbcs)
+p = create_parameters(mesh, asm, physics, props; dirichlet_bcs = dbcs)
 evolve!(QuasiStaticIntegrator(NewtonSolver(DirectLinearSolver(asm))), p)
 @assert maximum(abs, p.field[2, :]) ≈ 0.003 && maximum(abs, p.field[3, :]) ≈ 0.003 # hide
 maximum(abs, p.field[2, :])

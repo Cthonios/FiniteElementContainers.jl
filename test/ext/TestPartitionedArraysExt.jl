@@ -250,6 +250,89 @@ function test_partitioned_against_serial(
     return nothing
 end
 
+# global ids of the dofs of both fields, the same for serial and distributed
+function _stacked_field_gids(meshes, dofs)
+    n_u = num_fields(dofs[1].var) * Int(maximum(meshes[1].node_id_map))
+    gids(mesh, ND) = [ND * (g - 1) + d for g in Int.(mesh.node_id_map) for d in 1:ND]
+    return gids(meshes[1], num_fields(dofs[1].var)), gids(meshes[2], num_fields(dofs[2].var)) .+ n_u
+end
+
+function _write_quad9_mesh(ranks, dir)
+    map_main(ranks) do _
+        mesh = UnstructuredMesh(joinpath(dirname(@__DIR__), "gmsh", "quad9.geo"))
+        FiniteElementContainers.write_to_file(mesh, joinpath(dir, "quad9.g"); force = true)
+    end
+    PartitionedArrays.barrier(ranks)
+    return nothing
+end
+
+# displacement and pressure on a quadratic mesh and its linear mesh
+function test_partitioned_block_assembler(ranks, dir, inplace)
+    num_ranks = length(ranks)
+    mesh_file = joinpath(dir, "quad9.g")
+    physics = TwoFieldMechanics()
+    props = create_properties(physics)
+    dbcs = DirichletBC[
+        DirichletBC("displ_x", (_, _) -> 0.; nodeset_name = "left"),
+        DirichletBC("displ_y", (X, t) -> 0.01 * t * X[2]; nodeset_name = "left"),
+        DirichletBC("pressure", (_, _) -> 0.2; nodeset_name = "top")
+    ]
+    nbcs = NeumannBC[NeumannBC("displ", _p_traction, "right")]
+    bcs = (; dirichlet_bcs = dbcs, neumann_bcs = nbcs)
+    fields(mesh, mesh_p) = (
+        VectorFunction(FunctionSpace(mesh, H1Field, Lagrange; q_degree = 3), "displ"),
+        ScalarFunction(FunctionSpace(mesh_p, H1Field, Lagrange; q_degree = 3), "pressure")
+    )
+    h(g) = 0.01 * sin(0.37 * g)
+
+    mesh_s = UnstructuredMesh(mesh_file)
+    meshes_s = (mesh_s, linear_mesh(mesh_s))
+    asm_s = BlockSparseMatrixAssembler(fields(meshes_s...))
+    p_s = create_parameters(meshes_s, asm_s, physics, props; times = TimeStepper(0., 1., 2), bcs...)
+    gids_s = map((g, d) -> g[d.unknown_dofs], _stacked_field_gids(meshes_s, asm_s.dof), asm_s.dof)
+    gids_s = vcat(gids_s...)
+    Uu_s = h.(gids_s)
+
+    mesh = UnstructuredMesh(mesh_file, num_ranks, ranks)
+    meshes = (mesh, linear_mesh(mesh))
+    asm = BlockSparseMatrixAssembler(fields(meshes...), dbcs; use_inplace_methods = inplace)
+    p = create_parameters(meshes, asm, physics, props; times = TimeStepper(0., 1., 2), bcs...)
+    dof = asm.dof
+    Uu = create_unknowns(asm)
+    gids = map(own_values(Uu), dof.own_unknown_to_field, dof.field_partition) do vals, o2f, indices
+        gids = local_to_global(indices)[o2f]
+        vals .= h.(gids)
+        return gids
+    end
+    to_dist = Dict(g => i for (i, g) in enumerate(reduce(vcat, _gather_all(gids))))
+    perm = [to_dist[g] for g in gids_s]
+    @test length(to_dist) == length(gids_s)
+
+    FiniteElementContainers.update_time!(p_s)
+    FiniteElementContainers.update_time!(p)
+    update_bc_values!(p_s, asm_s)
+    update_bc_values!(p, asm)
+    U = create_field(asm)
+    update_field_dirichlet_bcs!(U, p)
+    update_field_unknowns!(U, dof, Uu)
+
+    assemble_vector!(asm_s, residual, Uu_s, p_s)
+    assemble_vector_neumann_bc!(asm_s, Uu_s, p_s)
+    assemble_stiffness!(asm_s, stiffness, Uu_s, p_s)
+    R_s, K_s = residual(asm_s), stiffness(asm_s)
+    for _ in 1:2
+        assemble_vector!(asm, inplace ? residual! : residual, U, p)
+        assemble_vector_neumann_bc!(asm, U, p)
+        assemble_stiffness!(asm, inplace ? stiffness! : stiffness, U, p)
+        @test collect(residual(asm))[perm] ≈ R_s
+        @test centralize(stiffness(asm))[perm, perm] ≈ K_s
+    end
+    @test _residual_allocations(asm) == 0
+    @test _stiffness_allocations(asm) == 0
+    @test collect(stiffness(asm) \ residual(asm))[perm] ≈ K_s \ R_s
+    return nothing
+end
+
 function test_partitioned_poisson_solve(ranks, dir)
     num_ranks = length(ranks)
     f(X, _) = 2. * π^2 * sin(2π * X[1]) * sin(2π * X[2])
@@ -366,6 +449,11 @@ function test_partitioned_arrays_ext(distribute)
             neumann_bcs = NeumannBC[NeumannBC("displ", _p_traction, "sset_2")],
             robin_bcs = RobinBC[RobinBC("displ", _p_robin_flux, "sset_4")]
         )
+    end
+
+    _write_quad9_mesh(ranks, dir)
+    @testset "Block assembler, inplace = $inplace" for inplace in (false, true)
+        test_partitioned_block_assembler(ranks, dir, inplace)
     end
 
     @testset "PeriodicBCs are rejected" begin

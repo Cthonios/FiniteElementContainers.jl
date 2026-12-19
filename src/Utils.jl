@@ -177,6 +177,27 @@ function foreach_block(f::F, color::Integer, fspace::FunctionSpace, p::Parameter
     return _foreach_block(g, fspace, p.physics)
 end
 
+# a tuple of spaces gives a tuple of ref_fes. They are only available inside of
+# the callbacks of block_reference_element, hence the recursion
+@inline _block_ref_fes(f::F, ::Tuple{}, b::Int) where F = f(())
+@inline function _block_ref_fes(f::F, fspaces::Tuple, b::Int) where F
+    return block_reference_element(first(fspaces), b) do ref_fe
+        _block_ref_fes(ref_fes -> f((ref_fe, ref_fes...)), Base.tail(fspaces), b)
+    end
+end
+
+function foreach_block(f::F, fspaces::FunctionSpaces, p::BlockParameters) where F
+    g = (physics, ref_fe, b) ->
+        _block_ref_fes(ref_fes -> f(physics, (ref_fe, ref_fes...), b), Base.tail(fspaces), b)
+    return _foreach_block(g, first(fspaces), p.physics)
+end
+
+function foreach_block(f::F, color::Integer, fspaces::FunctionSpaces, p::BlockParameters) where F
+    g = (physics, ref_fes, b) ->
+        f(get_elements_by_color(first(fspaces), b, color), physics, ref_fes, b)
+    return foreach_block(g, fspaces, p)
+end
+
 # assumes ref_fes is a namedtuple
 @generated function foreach_block(
     f,

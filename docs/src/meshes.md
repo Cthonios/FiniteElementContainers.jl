@@ -44,7 +44,7 @@ For Gmsh files:
   a node set *and* a side set of the same name.
 - Give every physical group a name, and put every surface (volume in 3D) in exactly one group.
 - A group for a block has to consist of a single surface or volume with a single element type.
-- Side sets are built only for linear elements (Tri3, Quad4, Tet4 and Hex8).
+- Side sets are built only for Tri3, Tri6, Quad4, Quad9, Tet4, Tet10 and Hex8.
 
 The keyword arguments `create_edges`, `create_faces` and `p_order` of `UnstructuredMesh` are accepted
 but have no effect yet. For a higher order mesh, create one with the mesh generator.

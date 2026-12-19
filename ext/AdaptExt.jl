@@ -29,7 +29,7 @@ function _adapt_matrix_pattern(to, asm, pattern::FEC.SparseMatrixPattern)
   if FEC._is_matrix_free(asm) || _adapts_to_host(to)
     return adapt(to, pattern)
   end
-  n_dofs = FEC._is_condensed(asm.dof) ? length(asm.dof) : length(asm.dof.unknown_dofs)
+  n_dofs = FEC._num_system_dofs(asm.dof)
   return adapt(to, FEC.CompressedMatrixPattern(pattern, n_dofs, FEC._sparse_matrix_type(asm)))
 end
 
@@ -50,6 +50,20 @@ function Adapt.adapt_structure(to, asm::FEC.SparseMatrixAssembler)
     adapt(to, asm.scalar_quadrature_storage),
     adapt(to, asm.stiffness_storage),
     adapt(to, asm.stiffness_action_storage),
+    adapt(to, asm.stiffness_action_unknowns)
+  )
+end
+
+function Adapt.adapt_structure(to, asm::FEC.BlockSparseMatrixAssembler)
+  return FEC.BlockSparseMatrixAssembler{
+    FEC._sparse_matrix_type(asm), FEC._use_inplace_methods(asm)
+  }(
+    map(x -> adapt(to, x), asm.field_assemblers),
+    _adapt_matrix_pattern(to, asm, asm.matrix_pattern),
+    adapt(to, asm.constraint_storage),
+    adapt(to, getfield(asm, :mass_storage)),
+    adapt(to, asm.residual_unknowns),
+    adapt(to, asm.stiffness_storage),
     adapt(to, asm.stiffness_action_unknowns)
   )
 end
@@ -341,6 +355,10 @@ function Adapt.adapt_structure(to, field::FEC.L2Field{I, T, IV, TV, NF}) where {
     return FEC.L2Field{I, T, IV, typeof(data), NF}(data, field.layout)
 end
 
+function Adapt.adapt_structure(to, field::FEC.BlockField)
+    return FEC.BlockField(map(x -> adapt(to, x), field.fields))
+end
+
 function Adapt.adapt_structure(to, field::FEC.PropertyField)
     data = adapt(to, field.data)
     isblockconstant = adapt(to, field.isblockconstant)
@@ -474,6 +492,10 @@ function Adapt.adapt_structure(to, p::FEC.Parameters)
     # scratch fields
     adapt(to, p.hvp_scratch_field)
   )
+end
+
+function Adapt.adapt_structure(to, p::FEC.BlockParameters)
+  return FEC.BlockParameters(map(x -> adapt(to, x), p.field_parameters))
 end
 
 # misc

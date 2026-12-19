@@ -1,247 +1,466 @@
+struct IncompatibleBlockFieldsError <: AbstractFECError
+    msg::String
+end
+_incompatible_block_fields(msg::String) = throw(IncompatibleBlockFieldsError(msg))
+
+const DofManagers = Tuple{DofManager, Vararg{DofManager}}
+
 abstract type AbstractBlockAssembler <: AbstractAssembler end
 
-function create_field(asm::AbstractBlockAssembler)
-    return create_field(asm.dof)
-end
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Assembler for mixed problems, e.g. displacement and pressure, with one function space per field.
 
-function create_unknowns(asm::AbstractBlockAssembler)
-    return create_unknowns(asm.dof)
-end
+The unknowns of all fields are stored one field after another in a single vector, and
+`stiffness(asm)` and `mass(asm)` are ordinary sparse matrices of the coupled system, so they
+work with any solver. Use [`blocked`](@ref) to access the block of a field or a pair of fields.
 
-mutable struct BlockSparseMatrixAssembler{
-    I <: AbstractVector{Int},
-    R <: AbstractVector{Float64},
-    D,
-    F,
-    U <: BlockedVector,
-    S
+The kernels of the physics take a tuple with one entry per field for `interps` (or `ref_fe`),
+`x_el`, `u_el`, `u_el_old` and `v_el`. A residual returns a tuple of vectors and a stiffness or
+mass returns a tuple of rows, e.g. `((K_uu, K_up), (K_pu, K_pp))`.
+"""
+struct BlockSparseMatrixAssembler{
+    SparseMatrixType,
+    UseInPlaceMethods,
+    Assemblers    <: Tuple{SparseMatrixAssembler, Vararg{SparseMatrixAssembler}},
+    Dofs          <: DofManagers,
+    MatrixPattern <: AbstractMatrixPattern,
+    VectorPatterns,
+    RV            <: AbstractVector{Float64},
+    Fields,
+    ScalarStorage
 } <: AbstractBlockAssembler
-    dof::D
-    matrix_patterns::Matrix{SparseMatrixPattern{I, R}}
-    vector_patterns::Vector{SparseVectorPattern{I}}
-    residual_storage::F
-    residual_unknowns::U
-    stiffness_storage::S
+    field_assemblers::Assemblers
+    dof::Dofs
+    matrix_pattern::MatrixPattern
+    vector_pattern::VectorPatterns
+    constraint_storage::RV
+    # empty until first read
+    mass_storage::RV
+    residual_storage::Fields
+    residual_unknowns::RV
+    scalar_quadrature_storage::ScalarStorage
+    stiffness_storage::RV
+    stiffness_action_storage::Fields
+    stiffness_action_unknowns::RV
+
+    function BlockSparseMatrixAssembler{SparseMatrixType, UseInPlaceMethods}(
+        field_assemblers, matrix_pattern, constraint_storage, mass_storage,
+        residual_unknowns, stiffness_storage, stiffness_action_unknowns
+    ) where {SparseMatrixType, UseInPlaceMethods}
+        dof = map(x -> x.dof, field_assemblers)
+        vector_pattern = map(x -> x.vector_pattern, field_assemblers)
+        residual_storage = BlockField(map(x -> x.residual_storage, field_assemblers))
+        scalar_quadrature_storage = first(field_assemblers).scalar_quadrature_storage
+        stiffness_action_storage = BlockField(map(x -> x.stiffness_action_storage, field_assemblers))
+        new{
+            SparseMatrixType, UseInPlaceMethods,
+            typeof(field_assemblers), typeof(dof), typeof(matrix_pattern), typeof(vector_pattern),
+            typeof(stiffness_storage), typeof(residual_storage), typeof(scalar_quadrature_storage)
+        }(
+            field_assemblers, dof, matrix_pattern, vector_pattern,
+            constraint_storage, mass_storage,
+            residual_storage, residual_unknowns,
+            scalar_quadrature_storage,
+            stiffness_storage,
+            stiffness_action_storage, stiffness_action_unknowns
+        )
+    end
 end
 
-function BlockSparseMatrixAssembler(dof::Tuple)
-    matrix_patterns = Matrix{SparseMatrixPattern{Vector{Int}, Vector{Float64}}}(undef, length(dof), length(dof))
-    vector_patterns = Vector{SparseVectorPattern{Vector{Int}}}(undef, length(dof))
-    for i in 1:length(dof)
-        for j in 1:length(dof)
-            matrix_patterns[i, j] = SparseMatrixPattern(dof[i], dof[j])
-        end
-        vector_patterns[i] = SparseVectorPattern(dof[i])
+"""
+$(TYPEDSIGNATURES)
+The function spaces must come from meshes with the same element blocks and elements in the same
+order, e.g. a mesh and its [`linear_mesh`](@ref), and have the same number of quadrature points.
+"""
+function BlockSparseMatrixAssembler(
+    dofs::DofManagers;
+    sparse_matrix_type::Symbol = :csc,
+    use_inplace_methods::Bool = false
+)
+    _check_compatible_fields(dofs)
+    field_assemblers = map(dofs) do dof
+        SparseMatrixAssembler(dof; use_inplace_methods = use_inplace_methods, matrix_free = true)
     end
-    n_matrix_entries = map(num_entries, matrix_patterns)
-    residual = create_field(dof)
-    residual_unknowns = create_unknowns(dof)
-    stiffness_storage = map(zeros, n_matrix_entries)
-    return BlockSparseMatrixAssembler(
-        dof, matrix_patterns, vector_patterns,
-        residual, residual_unknowns,
-        stiffness_storage
+    matrix_pattern = _unbuilt_matrix_pattern(dofs)
+    return BlockSparseMatrixAssembler{
+        _sym_to_sparse_matrix_type(sparse_matrix_type), use_inplace_methods
+    }(
+        field_assemblers, matrix_pattern,
+        mapreduce(x -> x.constraint_storage, vcat, field_assemblers), zeros(0),
+        create_unknowns(dofs), zeros(matrix_pattern.max_entries[1]), create_unknowns(dofs)
     )
 end
 
+function BlockSparseMatrixAssembler(
+    vars::Tuple{AbstractFunction, Vararg{AbstractFunction}};
+    use_condensed::Bool = false,
+    kwargs...
+)
+    dofs = map(var -> DofManager(var; use_condensed = use_condensed), vars)
+    return BlockSparseMatrixAssembler(dofs; kwargs...)
+end
+
 function Base.show(io::IO, asm::BlockSparseMatrixAssembler)
-    sz = size(asm.matrix_patterns)
+    n_dofs = map(_num_system_dofs, asm.dof)
     println(io, "BlockSparseMatrixAssembler:")
-    println(io, "  Block layout = $(sz[1]) x $(sz[2])")
+    println(io, "  Block layout = $(length(n_dofs)) x $(length(n_dofs))")
     for dof in asm.dof
         show(io, dof; pad = "  ")
         println(io)
     end
-    println("  Matrix sizes:")
-    for i in axes(asm.matrix_patterns, 1)
-        string = "    "
-        for j in axes(asm.matrix_patterns, 2)
-            string = string * "($(length(asm.dof[i].unknown_dofs)), $(length(asm.dof[j].unknown_dofs)))"
-            if j < size(asm.matrix_patterns, 2)
-                string = string * ", "
-            end
-        end
-        println(io, string)
-    end
-    # println(io, "  Block variables = ")
-end
-
-function assemble_stiffness!(
-    assembler::BlockSparseMatrixAssembler, func::F, Uu, p
-) where F <: Function
-    @assert length(assembler.dof) == 2 "Only two spaces supported currently"
-    # storage = assembler.residual_storage
-    storage = assembler.stiffness_storage
-    map(x -> fill!(x, zero(eltype(x))), storage)
-    fspace = map(function_space, assembler.dof)
-    X = map(coordinates, p)
-    # should we do a check that all times, and time steps are consistent?
-    t = current_time(p[1])
-    Δt = time_step(p[1])
-    U = map(x -> x.field, p)
-    U_old = map(x -> x.field_old, p)
-
-    for sol_id in 1:length(fspace)
-        _update_for_assembly!(p[sol_id], assembler.dof[sol_id], Uu[BlockArrays.Block(sol_id)])
-    end
-
-    return_type = AssembledMatrix()
-    conns = map(x -> x.elem_conns.data, fspace)
-    # conns = map(block_conns, fspace)
-    coffsets = map(x -> x.elem_conns.offsets, fspace)
-    physics = p[1].physics
-    props = p[1].properties
-    for b in 1:num_blocks(fspace[1])
-        block_physics = values(physics)[b]
-        ref_fe = map(x -> block_reference_element(x, b), fspace)
-        num_q_pts = map(num_cell_quadrature_points, ref_fe)
-        @assert all(==(num_q_pts[1]), num_q_pts)
-        num_q_pts = num_q_pts[1]
-        for e in 1:block_entity_size(fspace[1], b)[2]
-            conn = map((r, c, co) -> connectivity(r, c, e, co[b]), ref_fe, conns, coffsets)
-            out = map((r, c, x, u, u_old) -> element_level_fields(r, c, x, u, u_old), ref_fe, conn, X, U, U_old)
-            x_el = map(x -> x[1], out)
-            u_el = map(x -> x[2], out)
-            u_el_old = map(x -> x[3], out)
-            props_el = properties(props, e, b)
-            # val_el = map((r, u) -> _element_scratch(return_type, r, u), ref_fe, U)
-            nfields = length(U)
-
-            val_el = ntuple(i -> ntuple(j->begin
-                _element_scratch(
-                    return_type,
-                    ref_fe[i], U[i],
-                    ref_fe[j], U[j]
-                )
-            end, nfields), nfields)
-            for q in 1:num_q_pts
-                interps = map(r -> _cell_interpolants(r, q), ref_fe)
-                state_old_q = state_variables(p[1].state_old, q, e, b)
-                state_new_q = state_variables(p[1].state_new, q, e, b)
-                val_q = func(block_physics, interps, x_el, t, Δt, u_el, u_el_old, state_old_q, state_new_q, props_el)
-                # val_el = map((f, vq, ve) -> _accumulate_q_value(return_type, f, vq, ve, q, e), U, val_q, val_el)
-                val_el = map(
-                    (vq1, ve1) -> 
-                    map((f, vq, ve) -> _accumulate_q_value(return_type, f, vq, ve, q, e), U, vq1, ve1),
-                    val_q, val_el
-                )
-            end
-            # map((f, v, c) -> _assemble_element!(f, v, c, e), U, val_el, conn, e)
-            for i in 1:nfields
-                for j in 1:nfields
-                    _assemble_element!(assembler.stiffness_storage[i, j], val_el[i][j], conn[i], e)
-                end
-            end
-        end
+    println(io, "  Matrix sizes:")
+    for m in n_dofs
+        println(io, "    ", join(("($m, $n)" for n in n_dofs), ", "))
     end
 end
 
-function assemble_vector!(
-    assembler::BlockSparseMatrixAssembler, func::F, Uu, p
-) where F <: Function
-    @assert length(assembler.dof) == 2 "Only two spaces supported currently"
-    storage = assembler.residual_storage
-    map(x -> fill!(x, zero(eltype(x))), storage)
-    fspace = map(function_space, assembler.dof)
-    X = map(coordinates, p)
-    # should we do a check that all times, and time steps are consistent?
-    t = current_time(p[1])
-    Δt = time_step(p[1])
-    U = map(x -> x.field, p)
-    U_old = map(x -> x.field_old, p)
-
-    # this allocates a bit
-    for sol_id in 1:length(fspace)
-        _update_for_assembly!(p[sol_id], assembler.dof[sol_id], view(Uu, BlockArrays.Block(sol_id)))
+@inline function Base.getproperty(asm::BlockSparseMatrixAssembler, name::Symbol)
+    if name === :mass_storage
+        return _mass_storage(asm)
+    elseif name === :matrix_pattern
+        return _matrix_pattern(getfield(asm, :matrix_pattern), getfield(asm, :dof))
     end
-
-    return_type = AssembledVector()
-    conns = map(x -> x.elem_conns.data, fspace)
-    coffsets = map(x -> x.elem_conns.offsets, fspace)
-    physics = p[1].physics
-    props = p[1].properties
-    state_old = p[1].state_old
-    state_new = p[1].state_new
-    for b in 1:num_blocks(fspace[1])
-        block_physics = values(physics)[b]
-        ref_fe = map(x -> block_reference_element(x, b), fspace)
-        num_q_pts = map(num_cell_quadrature_points, ref_fe)
-        @assert all(==(num_q_pts[1]), num_q_pts)
-        num_q_pts = num_q_pts[1]
-        for e in 1:block_entity_size(fspace[1], b)[2]
-            conn = map((r, c, co) -> connectivity(r, c, e, co[b]), ref_fe, conns, coffsets)
-            out = map((r, c, x, u, u_old) -> element_level_fields(r, c, x, u, u_old), ref_fe, conn, X, U, U_old)
-            x_el = map(x -> x[1], out)
-            u_el = map(x -> x[2], out)
-            u_el_old = map(x -> x[3], out)
-            props_el = properties(props, e, b)
-            val_el = map((r, u) -> _element_scratch(return_type, r, u), ref_fe, U)
-            for q in 1:num_q_pts
-                interps = map(r -> _cell_interpolants(r, q), ref_fe)
-                state_old_q = state_variables(state_old, q, e, b)
-                state_new_q = state_variables(state_new, q, e, b)
-                val_q = func(block_physics, interps, x_el, t, Δt, u_el, u_el_old, state_old_q, state_new_q, props_el)
-                val_el = map((f, vq, ve) -> _accumulate_q_value(return_type, f, vq, ve, q, e), U, val_q, val_el)
-            end
-            for sol_id in 1:length(U)
-                _assemble_element!(assembler.residual_storage[sol_id], val_el[sol_id], conn[sol_id], e)
-            end
-        end
-    end
+    return getfield(asm, name)
 end
 
-function residual(asm::BlockSparseMatrixAssembler)
-    for (b, (d, s)) in enumerate(zip(asm.dof, asm.residual_storage))
-        extract_field_unknowns!(view(asm.residual_unknowns, BlockArrays.Block(b)), d, s)
-    end
-    return asm.residual_unknowns
+KA.get_backend(asm::BlockSparseMatrixAssembler) = KA.get_backend(first(asm.dof))
+
+_sparse_matrix_type(::BlockSparseMatrixAssembler{T}) where T = T
+_use_inplace_methods(::BlockSparseMatrixAssembler{T, U}) where {T, U} = U
+_use_sparse_vector(::BlockSparseMatrixAssembler) = false
+_is_matrix_free(::BlockSparseMatrixAssembler) = false
+
+#######################################################################
+# Layout of the coupled system
+#######################################################################
+_is_condensed(dofs::DofManagers) = _is_condensed(first(dofs))
+_num_system_dofs(dofs::DofManagers) = sum(_num_system_dofs, dofs)
+function_space(dofs::DofManagers) = map(function_space, dofs)
+
+# rows of each field in the coupled system
+@inline function _field_ranges(dofs::NTuple{N, DofManager}) where N
+    lengths = map(_num_system_dofs, dofs)
+    stops = cumsum(lengths)
+    return ntuple(i -> (stops[i] - lengths[i] + 1):stops[i], Val(N))
 end
 
-function stiffness(asm::BlockSparseMatrixAssembler)
-    ndofs_each = map(x -> length(x.unknown_dofs), asm.dof) |> collect
-    ndofs = reduce(+, ndofs_each)
-    K = BlockArray(spzeros(ndofs, ndofs), ndofs_each, ndofs_each)
-    for i in axes(asm.stiffness_storage, 1)
-        for j in axes(asm.stiffness_storage, 1)
-            pat = asm.matrix_patterns[i, j]
-            vals = asm.stiffness_storage[i, j][pat.unknown_dofs]
-            temp = sparse(pat.Is, pat.Js, vals)
-            # display(temp)
-            # K[BlockArrays.Block(i, j)] = _sparse_matrix_stiffness()
-            K[BlockArrays.Block(i, j)] = temp
-        end
-    end
-    return K
+@inline _field_views(x::BlockedVector, dofs::DofManagers) = _field_views(parent(x), dofs)
+@inline _field_views(x, dofs::DofManagers) = map(r -> view(x, r), _field_ranges(dofs))
+
+"""
+$(TYPEDSIGNATURES)
+View a vector or matrix of the coupled system, such as `create_unknowns(asm)`, `residual(asm)`
+or `stiffness(asm)`, as a blocked array with one block per field. With `using BlockArrays: Block`,
+`blocked(asm, stiffness(asm))[Block(1, 2)]` couples the first field to the second.
+"""
+function blocked(asm::BlockSparseMatrixAssembler, x::AbstractVecOrMat)
+    sizes = collect(map(_num_system_dofs, asm.dof))
+    return BlockedArray(x, ntuple(_ -> sizes, ndims(x))...)
 end
 
-# this won't work with condensed right now
-function update_dofs!(
-    assembler::BlockSparseMatrixAssembler, dirichlet_bcs::AbstractArray, periodic_bcs::AbstractArray
-)
-    ddofs = map(dirichlet_dofs, dirichlet_bcs)
-    pdofs = map(periodic_dofs, periodic_bcs)
-    pdofs_side_a = map(x -> x[1], pdofs)
-    pdofs_side_b = map(x -> x[2], pdofs)
-
-    # update dof managers first
-    for (n, dof) in enumerate(assembler.dof)
-        update_dofs!(dof, ddofs[n], pdofs_side_a[n], pdofs_side_b[n])
-    end
-
-    # now update sparsity patterns
-    for i in axes(assembler.matrix_patterns, 1)
-        for j in axes(assembler.matrix_patterns, 2)
-            _update_dofs!(
-                assembler.matrix_patterns[i, j],
-                assembler.dof[i], ddofs[i], pdofs_side_b[i],
-                assembler.dof[j], ddofs[j], pdofs_side_b[j]
+# Meshes that number their elements differently would otherwise couple
+# unrelated elements without any error.
+function _check_compatible_fields(dofs::DofManagers)
+    fspaces = map(function_space, dofs)
+    all(dof -> _is_condensed(dof) == _is_condensed(first(dofs)), dofs) ||
+        _incompatible_block_fields("Either all or none of the fields can be condensed.")
+    for fspace in Base.tail(fspaces)
+        block_names(fspace) == block_names(first(fspaces)) ||
+            _incompatible_block_fields("The function spaces have different element blocks.")
+        block_quadrature_sizes(fspace) == block_quadrature_sizes(first(fspaces)) ||
+            _incompatible_block_fields(
+                "The function spaces have different numbers of elements or quadrature points. " *
+                "Use the same q_degree for all of them."
             )
-        end
+        _have_same_elements(first(fspaces), fspace) ||
+            _incompatible_block_fields("The meshes of the function spaces number their elements differently.")
+        _is_valid_coloring(first(fspaces), fspace) ||
+            _incompatible_block_fields(
+                "Elements that share nodes in a field do not share any in the first one. " *
+                "Put the field with the most connected elements first."
+            )
     end
-
-    # update size of residual unknowns
-    assembler.residual_unknowns = create_unknowns(assembler.dof)
     return nothing
 end
 
-_use_inplace_methods(::BlockSparseMatrixAssembler) = false
+# the nodes both element types have, vertices come first in every element type
+function _have_same_elements(fspace_1, fspace_2)
+    X_1, X_2 = coordinates(fspace_1), coordinates(fspace_2)
+    size(X_1, 1) == size(X_2, 1) || return false
+    scale = maximum(abs, X_1.data; init = 0.0)
+    for b in 1:num_blocks(fspace_1)
+        conns_1, conns_2 = connectivity(fspace_1, b), connectivity(fspace_2, b)
+        for e in axes(conns_1, 2), n in 1:min(size(conns_1, 1), size(conns_2, 1)), d in axes(X_1, 1)
+            isapprox(X_1[d, conns_1[n, e]], X_2[d, conns_2[n, e]]; atol = 1e-8 * scale) || return false
+        end
+    end
+    return true
+end
+
+# the kernels use the coloring of the first field for all of them
+function _is_valid_coloring(fspace_1, fspace_2)
+    last_color = zeros(Int, size(coordinates(fspace_2), 2))
+    for color in 1:num_colors(fspace_1), b in 1:num_blocks(fspace_1)
+        conns = connectivity(fspace_2, b)
+        for e in get_elements_by_color(fspace_1, b, color), n in axes(conns, 1)
+            last_color[conns[n, e]] == color && return false
+            last_color[conns[n, e]] = color
+        end
+    end
+    return true
+end
+
+#######################################################################
+# Sparsity pattern
+#######################################################################
+# The element matrices of all pairs of fields are in one vector, so the
+# coupled matrix has the same kind of pattern as that of a single field. Each
+# pair of fields (i, j) has its own entries in block_start_indices.
+@inline function _pair_block(pattern, N::Int, i::Int, j::Int, b::Int)
+    n_blocks = length(pattern.block_start_indices) ÷ (N * N)
+    return ((i - 1) * N + j - 1) * n_blocks + b
+end
+
+@inline _matrix_block_storage(storage, pattern, ::DofManager, b::Int) = block_view(storage, pattern, b)
+@inline function _matrix_block_storage(storage, pattern, ::NTuple{N, DofManager}, b::Int) where N
+    return ntuple(Val(N)) do i
+        ntuple(j -> block_view(storage, pattern, _pair_block(pattern, N, i, j, b)), Val(N))
+    end
+end
+
+function _unbuilt_matrix_pattern(dofs::DofManagers)
+    block_start_indices = Int[]
+    n_entries = 0
+    for dof_1 in dofs, dof_2 in dofs
+        starts, n = _setup_block_sizes(dof_1, dof_2)
+        append!(block_start_indices, starts .+ n_entries)
+        n_entries += n
+    end
+    return SparseMatrixPattern(
+        Int[], Int[], Int[],
+        block_start_indices, [n_entries],
+        Int[], Int[], Int[], Float64[],
+        Int[], Int[], Float64[], Float64[]
+    )
+end
+
+function _pair_pattern(dof_1::DofManager, dof_2::DofManager)
+    _is_condensed(dof_1) && return SparseMatrixPattern(dof_1, dof_2)
+    pattern = _unbuilt_matrix_pattern(dof_1, dof_2)
+    _update_dofs!(
+        pattern,
+        dof_1, dof_1.dirichlet_dofs, dof_1.periodic_side_b_dofs,
+        dof_2, dof_2.dirichlet_dofs, dof_2.periodic_side_b_dofs
+    )
+    return pattern
+end
+
+function _build_matrix_pattern!(pattern::SparseMatrixPattern, dofs::DofManagers)
+    ranges = _field_ranges(dofs)
+    pairs = [(i, j) for i in eachindex(dofs) for j in eachindex(dofs)]
+    pair_patterns = [_pair_pattern(dofs[i], dofs[j]) for (i, j) in pairs]
+    _resize_pattern!(pattern, sum(num_entries, pair_patterns), _num_system_dofs(dofs))
+    n, storage_offset = 0, 0
+    for ((i, j), pair_pattern) in zip(pairs, pair_patterns)
+        ids = (n + 1):(n + num_entries(pair_pattern))
+        pattern.Is[ids] .= pair_pattern.Is .+ (first(ranges[i]) - 1)
+        pattern.Js[ids] .= pair_pattern.Js .+ (first(ranges[j]) - 1)
+        pattern.unknown_dofs[ids] .= pair_pattern.unknown_dofs .+ storage_offset
+        n = last(ids)
+        storage_offset += pair_pattern.max_entries[1]
+    end
+    return nothing
+end
+
+function _matrix_pattern(pattern::SparseMatrixPattern, dofs::DofManagers)
+    _is_unbuilt(pattern) && _build_matrix_pattern!(pattern, dofs)
+    return pattern
+end
+
+#######################################################################
+# Boundary conditions
+#######################################################################
+"""
+$(TYPEDSIGNATURES)
+`dirichlet_bcs` and `periodic_bcs` have one entry per field.
+"""
+function update_dofs!(assembler::BlockSparseMatrixAssembler, dirichlet_bcs::Tuple, periodic_bcs::Tuple)
+    @assert length(dirichlet_bcs) == length(periodic_bcs) == length(assembler.dof)
+    foreach(update_dofs!, assembler.field_assemblers, dirichlet_bcs, periodic_bcs)
+    _update_system!(assembler)
+    return nothing
+end
+
+# bring the coupled system in line with the dof managers of the fields
+function _update_system!(assembler::BlockSparseMatrixAssembler)
+    pattern = getfield(assembler, :matrix_pattern)
+    pattern isa CompressedMatrixPattern && _update_dofs!(pattern)
+    if _is_condensed(assembler.dof)
+        for (ids, field_assembler) in zip(_field_ranges(assembler.dof), assembler.field_assemblers)
+            assembler.constraint_storage[ids] .= field_assembler.constraint_storage
+        end
+    else
+        n_dofs = _num_system_dofs(assembler.dof)
+        resize!(assembler.residual_unknowns, n_dofs)
+        resize!(assembler.stiffness_action_unknowns, n_dofs)
+        _build_matrix_pattern!(pattern, assembler.dof)
+    end
+    return nothing
+end
+
+function assemble_vector_source!(assembler::AbstractBlockAssembler, Uu, p)
+    foreach(assemble_vector_source!, assembler.field_assemblers, _field_views(Uu, assembler.dof), p.field_parameters)
+    return nothing
+end
+
+function assemble_vector_neumann_bc!(assembler::AbstractBlockAssembler, Uu, p)
+    foreach(assemble_vector_neumann_bc!, assembler.field_assemblers, _field_views(Uu, assembler.dof), p.field_parameters)
+    return nothing
+end
+
+function assemble_vector_robin_bc!(assembler::AbstractBlockAssembler, Uu, p)
+    foreach(assemble_vector_robin_bc!, assembler.field_assemblers, _field_views(Uu, assembler.dof), p.field_parameters)
+    return nothing
+end
+
+# a Robin BC only depends on its own field, so it is on the diagonal blocks
+function assemble_matrix_robin_bc!(assembler::AbstractBlockAssembler, Uu, p)
+    all(x -> length(x.robin_bcs) == 0, p.field_parameters) && return nothing
+    _update_for_assembly!(p, assembler.dof, Uu)
+    pattern, N = assembler.matrix_pattern, length(assembler.dof)
+    for (i, field_assembler, p_i) in zip(1:N, assembler.field_assemblers, p.field_parameters)
+        update_bc_values!(p_i.robin_bcs, field_assembler, coordinates(p_i), current_time(p), p_i.field)
+        _assemble_matrix_weakly_enforced_bc!(
+            assembler.stiffness_storage, pattern, field_assembler.dof,
+            coordinates(p_i), p_i.robin_bcs, b -> _pair_block(pattern, N, i, i, b)
+        )
+    end
+    return nothing
+end
+
+update_field_bcs!(U::BlockField, bcs::Tuple) = foreach(update_field_bcs!, U.fields, bcs)
+
+#######################################################################
+# Assembled quantities
+#######################################################################
+for (f, storage) in (
+    (:residual, :residual_unknowns),
+    (:diagonal, :residual_unknowns),
+    (:lumped_mass, :residual_unknowns)
+)
+    @eval function $f(asm::AbstractBlockAssembler)
+        foreach(_field_views(asm.$storage, asm.dof), asm.field_assemblers) do dst, field_assembler
+            copyto!(dst, $f(field_assembler))
+        end
+        return asm.$storage
+    end
+end
+
+function hvp(asm::AbstractBlockAssembler, v)
+    dst = asm.stiffness_action_unknowns
+    foreach(_field_views(dst, asm.dof), asm.field_assemblers, _field_views(v, asm.dof)) do dst_i, field_assembler, v_i
+        copyto!(dst_i, hvp(field_assembler, v_i))
+    end
+    return dst
+end
+
+function create_assembler_cache(asm::BlockSparseMatrixAssembler, ::AssembledMatrix)
+    return fec_dense_array(KA.get_backend(asm), Float64, asm.matrix_pattern.max_entries[1])
+end
+
+function create_assembler_cache(asm::BlockSparseMatrixAssembler, type::AssembledScalar)
+    return create_assembler_cache(first(asm.field_assemblers), type)
+end
+
+#######################################################################
+# Methods of the element level helpers for a tuple of fields
+#######################################################################
+const FunctionSpaces = Tuple{FunctionSpace, Vararg{FunctionSpace}}
+const ReferenceFEs = Tuple{ReferenceFE, Vararg{ReferenceFE}}
+const Connectivities = Tuple{Connectivity, Vararg{Connectivity}}
+
+connectivity(fspaces::FunctionSpaces) = map(connectivity, fspaces)
+num_colors(fspaces::FunctionSpaces) = num_colors(first(fspaces))
+
+@inline _vector_block_storage(storage::BlockField, pattern, b::Int) = storage
+
+@inline _connectivity_data(conns::Connectivities) = map(_connectivity_data, conns)
+block_offset(conns::Connectivities, b) = map(c -> block_offset(c, b), conns)
+foreach_element(f, conns::Connectivities, block_id; kwargs...) =
+    foreach_element(f, first(conns), block_id; kwargs...)
+
+@inline function connectivity(ref_fes::ReferenceFEs, conns::Tuple, e::Int, offsets::Tuple)
+    return map((r, c, o) -> connectivity(r, c, e, o), ref_fes, conns, offsets)
+end
+
+@inline function element_level_fields(ref_fes::ReferenceFEs, conns, fields::Vararg{Tuple, N}) where N
+    return map(U -> map(_element_level_fields_flat, U, ref_fes, conns), fields)
+end
+
+@inline _num_quadrature_points(ref_fes::ReferenceFEs) = num_cell_quadrature_points(first(ref_fes))
+@inline _cell_interpolants(ref_fes::ReferenceFEs, q::Int) = map(r -> _cell_interpolants(r, q), ref_fes)
+
+@inline _element_scratch(::AssembledScalar, ref_fes, U::Tuple) = zero(eltype(first(U)))
+@inline function _element_scratch(
+    type::Union{AssembledVector, AssembledDiagonal}, ref_fes::ReferenceFEs, U::Tuple
+)
+    return map((r, u) -> _element_scratch(type, r, u), ref_fes, U)
+end
+@inline function _element_scratch(type::AssembledMatrix, ref_fes::ReferenceFEs, U::Tuple)
+    return map(ref_fes, U) do r_i, u_i
+        map((r_j, u_j) -> _element_scratch(type, r_i, u_i, r_j, u_j), ref_fes, U)
+    end
+end
+
+@inline _add(a, b) = a + b
+@inline _add(a::Tuple, b::Tuple) = map(_add, a, b)
+
+@inline function _accumulate_q_value(
+    ::AdditiveAssembledReturnType, storage, val_q::Tuple, val_e::Tuple, q, e
+)
+    return _add(val_e, val_q)
+end
+
+@inline function _accumulate_q_value(type::AssembledDiagonal, storage, val_q::Tuple, val_e::Tuple, q, e)
+    return _add(val_e, _element_value(type, val_q))
+end
+
+@inline _diagonal_block(val::Tuple, i::Int) = _matrix_diagonal(val[i])
+@inline _diagonal_block(val::Tuple{Tuple, Vararg{Tuple}}, i::Int) = _matrix_diagonal(val[i][i])
+@inline _matrix_diagonal(d::SVector) = d
+@inline _matrix_diagonal(K::SMatrix) = _element_value(AssembledDiagonal(), K)
+@inline function _element_value(::AssembledDiagonal, val::NTuple{N, Any}) where N
+    return ntuple(i -> _diagonal_block(val, i), Val(N))
+end
+
+@inline _element_matvec(K_el::Tuple, v_el::Tuple) = map(K_i -> +(map(*, K_i, v_el)...), K_el)
+
+@inline function _assemble_element!(storage::BlockField, val_el::Tuple, conns::Tuple, e::Int)
+    map((s, v, c) -> _assemble_element!(s, v, c, e), storage.fields, val_el, conns)
+    return nothing
+end
+@inline function _assemble_element!(
+    storage::Tuple{Tuple, Vararg{Tuple}}, val_el::Tuple{Tuple, Vararg{Tuple}}, conns::Tuple, e::Int
+)
+    map(storage, val_el, conns) do s_i, v_i, c_i
+        map((s, v) -> _assemble_element!(s, v, c_i, e), s_i, v_i)
+        nothing
+    end
+    return nothing
+end
+
+@inline function _element_storage(
+    type::AssembledVector, storage::BlockField, ref_fes::ReferenceFEs, U::Tuple, conns::Tuple, e
+)
+    return map((s, r, u, c) -> _element_storage(type, s, r, u, c, e), storage.fields, ref_fes, U, conns)
+end
+@inline function _element_storage(
+    ::AssembledMatrix, storage::Tuple, ref_fes::ReferenceFEs, U::Tuple, conns::Tuple, e
+)
+    n_dofs = map((r, u) -> Val(ReferenceFiniteElements.num_cell_dofs(r) * num_fields(u)), ref_fes, U)
+    return map(storage, n_dofs) do s_i, m
+        map((s, n) -> ElementMatrix(s, m, n, e), s_i, n_dofs)
+    end
+end

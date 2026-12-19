@@ -21,7 +21,7 @@ Assemble the stiffness matrix with the kernel `func`, usually [`stiffness`](@ref
 Retrieve it with `stiffness(assembler)`.
 """
 function assemble_stiffness!(
-  assembler::SparseMatrixAssembler, func::F, Uu, p
+  assembler::AbstractAssembler, func::F, Uu, p
 ) where F <: Function
   _check_matrix_assembly_supported(assembler, "assemble_stiffness!")
   assemble_matrix!(
@@ -56,11 +56,11 @@ function assemble_matrix!(
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
   return_type = AssembledMatrix()
-  conns = fspace.elem_conns
+  conns = connectivity(fspace)
   foreach_block(fspace, p) do physics, ref_fe, b
     if use_inplace_methods
       _assemble_block!(
-        block_view(storage, pattern, b),
+        _matrix_block_storage(storage, pattern, dof, b),
         func,
         b,
         physics,
@@ -71,7 +71,7 @@ function assemble_matrix!(
       )
     else
       _assemble_block!(
-        block_view(storage, pattern, b),
+        _matrix_block_storage(storage, pattern, dof, b),
         func,
         b,
         physics,

@@ -7,7 +7,9 @@ export rocm
 export to_backend
 
 # Assemblers
+export BlockSparseMatrixAssembler
 export SparseMatrixAssembler
+export blocked
 export ByElement
 export ByQuadraturePoint
 export ElementMatrix
@@ -122,6 +124,7 @@ export UnstructuredMesh
 export block_names
 export element_blocks
 export element_ids
+export linear_mesh
 export nodal_coordinates
 export nodesets # rename to boundary_nodes
 export num_dimensions

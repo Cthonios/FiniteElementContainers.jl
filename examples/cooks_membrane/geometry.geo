@@ -1,5 +1,5 @@
 ////////////////////////////////////////////////////////////
-// Cook's membrane (Q1 quadrilateral mesh)
+// Cook's membrane (structured quadrilateral mesh)
 //
 // Geometry:
 // (0,44) ----------- (48,60)
@@ -12,7 +12,7 @@ SetFactory("OpenCASCADE");
 
 // Default if nothing is supplied on the command line
 DefineConstant[
-    element_order = 1
+    element_order = 2
 ];
 
 // Geometry

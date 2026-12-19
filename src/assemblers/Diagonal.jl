@@ -37,7 +37,7 @@ function assemble_diagonal!(
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
   return_type = AssembledDiagonal()
-  conns = fspace.elem_conns
+  conns = connectivity(fspace)
   backend = KA.get_backend(storage)
   for color in 1:num_colors(fspace)
     foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
