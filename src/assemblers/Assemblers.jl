@@ -361,33 +361,13 @@ end
 end
 
 function _sparse_matrix_mass(asm::AbstractAssembler, coo_storage)
-  type = _sparse_matrix_type(asm)
-  if isa(type, COOMatrix)
-    return _coo_matrix(asm.matrix_pattern, asm.dof, coo_storage)
-  elseif isa(type, CSCMatrix)
-    csc_storage = asm.matrix_pattern.cscnzval_mass
-    return _csc_matrix(asm.matrix_pattern, asm.dof, coo_storage, csc_storage)
-  elseif isa(type, CSRMatrix)
-    csc_storage = asm.matrix_pattern.cscnzval_mass
-    return _csr_matrix(asm.matrix_pattern, asm.dof, coo_storage, csc_storage)
-  else
-    @assert false "Should never happen. Handle this case better. Type is $(_sparse_matrix_type(asm))"
-  end
+  pattern = asm.matrix_pattern
+  return _sparse_matrix(pattern, _sparse_matrix_type(asm), coo_storage, _mass_values(pattern))
 end
 
 function _sparse_matrix_stiffness(asm::AbstractAssembler, coo_storage)
-  type = _sparse_matrix_type(asm)
-  if isa(type, COOMatrix)
-    return _coo_matrix(asm.matrix_pattern, asm.dof, coo_storage)
-  elseif isa(type, CSCMatrix)
-    csc_storage = asm.matrix_pattern.cscnzval_stiffness
-    return _csc_matrix(asm.matrix_pattern, asm.dof, coo_storage, csc_storage)
-  elseif isa(type, CSRMatrix)
-    csc_storage = asm.matrix_pattern.cscnzval_stiffness
-    return _csr_matrix(asm.matrix_pattern, asm.dof, coo_storage, csc_storage)
-  else
-    @assert false "Should never happen. Handle this case better. Type is $(_sparse_matrix_type(asm))"
-  end
+  pattern = asm.matrix_pattern
+  return _sparse_matrix(pattern, _sparse_matrix_type(asm), coo_storage, _stiffness_values(pattern))
 end
 
 """
@@ -435,6 +415,8 @@ end
 
 """
 $(TYPEDSIGNATURES)
+The returned matrix can share its values with the assembler, so ```copy``` it to
+keep it past the next call.
 """
 function mass(asm::AbstractAssembler)
   if isempty(asm.mass_storage)
@@ -487,6 +469,8 @@ end
 
 """
 $(TYPEDSIGNATURES)
+The returned matrix can share its values with the assembler, so ```copy``` it to
+keep it past the next call.
 """
 function stiffness(asm::AbstractAssembler)
   if isempty(asm.stiffness_storage)
@@ -574,7 +558,7 @@ function create_assembler_cache(
   asm::AbstractAssembler, 
   ::AssembledMatrix
 )
-  return zeros(length(asm.matrix_pattern.Is))
+  return zeros(num_entries(asm.matrix_pattern))
 end
 
 function create_assembler_cache(

@@ -275,6 +275,26 @@ function test_mesh_coloring()
   @test FEC.validate_coloring(mesh, coloring)
 end
 
+function test_gmsh_sidesets(file_name, sides, n_sides)
+  mesh = UnstructuredMesh(file_name)
+  conns = mesh.element_conns["domain"]
+  columns = Dict(id => e for (e, id) in enumerate(mesh.element_id_maps["domain"]))
+  for (name, n) in n_sides
+    elems, side_nums = mesh.sideset_elems[name], mesh.sideset_sides[name]
+    @test length(elems) == length(side_nums) == n
+    @test issorted(elems)
+    # the nodes of each side are those of its boundary element
+    side_nodes = reshape(mesh.sideset_side_nodes[name], :, n)
+    @test all(1:n) do i
+      issetequal(conns[sides[side_nums[i]], columns[elems[i]]], side_nodes[:, i])
+    end
+    @test mesh.sideset_nodes[name] == sort(unique(side_nodes))
+  end
+  X = mesh.nodal_coords
+  @test all(X[1, mesh.sideset_nodes["left"]] .≈ 0.)
+  @test all(X[1, mesh.sideset_nodes["right"]] .≈ 1.)
+end
+
 @testset "Meshes" begin
   if "--test-gmsh" in ARGS
     test_gmsh_mesh()
@@ -292,6 +312,15 @@ end
   test_write_unstructured_meshes()
   test_structured_mesh_post_processor()
   test_bad_mesh_file_type()
+  test_gmsh_sidesets(
+    "gmsh/square_meshed_with_tris.msh", ([1, 2], [2, 3], [3, 1]),
+    ("left" => 10, "right" => 10, "boundary" => 40)
+  )
+  test_gmsh_sidesets(
+    "gmsh/cube_hex.geo",
+    ([1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [1, 5, 8, 4], [1, 4, 3, 2], [5, 6, 7, 8]),
+    ("left" => 9, "right" => 9, "boundary" => 54)
+  )
   test_mesh_topology()
   test_mesh_coloring()
 end

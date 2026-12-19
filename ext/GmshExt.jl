@@ -4,6 +4,7 @@ import FiniteElementContainers.GmshMesh
 using DocStringExtensions
 using FiniteElementContainers
 using Gmsh: Gmsh, gmsh
+using PrecompileTools: @compile_workload, @setup_workload
 
 """
 $(TYPEDEF)
@@ -168,32 +169,53 @@ function FiniteElementContainers.num_dimensions(::GmshFile)
     return Int64(gmsh.model.getDimension())
 end
 
+# sides have at most 4 nodes, shorter ones are padded with zeros
+const SideKey = NTuple{4, Int}
+
+# The sorted nodes of a side. A boundary element and the matching side of its
+# parent have the same nodes but not necessarily in the same order.
+function _side_key(conn, side)
+    a, b, c, d = ntuple(i -> i <= length(side) ? conn[side[i]] : 0, Val(4))
+    a, b = minmax(a, b)
+    c, d = minmax(c, d)
+    a, c = minmax(a, c)
+    b, d = minmax(b, d)
+    b, c = minmax(b, c)
+    return (a, b, c, d)
+end
+
 """
 $(TYPEDSIGNATURES)
 
-Builds a map from a canonical (sorted) set of boundary-entity nodes to the
-parent element tag and the local side number of that element, for *all*
-`dim`-dimensional elements in the mesh. This lets us match a lower
-dimensional boundary element (from a sideset physical group) back to the
-volume/area element it bounds, and the side number on that element, the
-way Exodus side sets are defined.
+Finds the parent element tag and local side number, the way Exodus side sets
+are defined, of each boundary element in `boundary_conns`, whose matrices have
+the nodes of one boundary element per column. The parents are keyed by
+`_side_key` and those of boundary elements without a parent are `(0, 0)`.
 
 Works for both:
 - `dim == 2`: boundary = edges of Tri3 / Quad4
 - `dim == 3`: boundary = faces of Tet4 / Hex8
 
-The node ordering within a side only matters for orientation-sensitive uses
-elsewhere (e.g. `_create_local_edges`); here we key on the *sorted* node
-tuple, since a boundary entity and its parent's matching side are made up
-of exactly the same set of nodes regardless of traversal order.
+Only element sides whose nodes are all on the boundary are looked up, since
+few sides of a mesh are in a side set.
 
 Higher order or otherwise unsupported parent element types are skipped
 with a warning rather than silently mismatched.
 """
-function _build_boundary_to_parent_map(dim::Int)
-    side_map = Dict{Vector{Int}, Tuple{Int, Int}}()
-    elem_types, elem_tags_by_type, node_tags_by_type = gmsh.model.mesh.getElements(dim, -1)
+function _find_boundary_parents(dim::Int, boundary_conns::Vector{Matrix{Int}})
+    parents = Dict{SideKey, Tuple{Int, Int}}()
+    on_boundary = falses(maximum(c -> maximum(c; init = 0), boundary_conns; init = 0))
+    for conns in boundary_conns
+        # no supported side has more nodes
+        size(conns, 1) > 4 && continue
+        for conn in eachcol(conns)
+            parents[_side_key(conn, axes(conns, 1))] = (0, 0)
+            on_boundary[conn] .= true
+        end
+    end
+    isempty(parents) && return parents
 
+    elem_types, elem_tags_by_type, node_tags_by_type = gmsh.model.mesh.getElements(dim, -1)
     for (et, tags, nds) in zip(elem_types, elem_tags_by_type, node_tags_by_type)
         el_type, _, _, num_nodes, _, _ = gmsh.model.mesh.getElementProperties(et)
         local_sides = get(gmsh_local_sides, el_type, nothing)
@@ -201,21 +223,23 @@ function _build_boundary_to_parent_map(dim::Int)
             @warn "Element type \"$el_type\" is not supported for sideset construction; boundary elements bordering this type will not be matched"
             continue
         end
+        conns = reshape(convert(Vector{Int}, nds), Int(num_nodes), length(tags))
+        _match_sides!(parents, on_boundary, convert(Vector{Int}, tags), conns, local_sides)
+    end
+    return parents
+end
 
-        tags = convert(Vector{Int}, tags)
-        nds = convert(Vector{Int}, nds)
-        nn = Int(num_nodes)
-
-        for (e, tag) in enumerate(tags)
-            conn = @views nds[(e - 1) * nn + 1:e * nn]
-            for (side_num, local_side) in enumerate(local_sides)
-                side_nodes = sort(conn[local_side])
-                side_map[side_nodes] = (tag, side_num)
+function _match_sides!(parents, on_boundary, tags, conns, local_sides)
+    for (conn, tag) in zip(eachcol(conns), tags)
+        for (side_num, side) in enumerate(local_sides)
+            all(n -> get(on_boundary, conn[n], false), side) || continue
+            key = _side_key(conn, side)
+            if haskey(parents, key)
+                parents[key] = (tag, side_num)
             end
         end
     end
-
-    return side_map
+    return nothing
 end
 
 """
@@ -224,7 +248,7 @@ $(TYPEDEF)
 Constructs side sets (for e.g. Neumann BCs) from gmsh physical groups
 of dimension `num_dimensions(mesh) - 1`. Each boundary element in the
 physical group is matched against its parent volume/area element via
-shared nodes, using `_build_boundary_to_parent_map`, to recover the
+shared nodes, using `_find_boundary_parents`, to recover the
 (element, side) pairs Exodus-style side sets require.
 
 Supports:
@@ -257,38 +281,39 @@ function FiniteElementContainers.sidesets(mesh::GmshFile)
     sides = Dict{String, Vector{Int}}()
     side_nodes = Dict{String, Matrix{Int}}()
 
-    side_map = _build_boundary_to_parent_map(dim)
+    # element type and connectivity of the boundary elements in each side set
+    boundary = map(sset_ids) do sset_id
+        blocks = Tuple{String, Matrix{Int}}[]
+        for ent in gmsh.model.getEntitiesForPhysicalGroup(bdim, sset_id)
+            ent_types, _, ent_node_tags = gmsh.model.mesh.getElements(bdim, ent)
+            for (et, nds) in zip(ent_types, ent_node_tags)
+                bnd_type, _, _, num_nodes, _, _ = gmsh.model.mesh.getElementProperties(et)
+                nn = Int(num_nodes)
+                push!(blocks, (bnd_type, reshape(convert(Vector{Int}, nds), nn, length(nds) ÷ nn)))
+            end
+        end
+        return blocks
+    end
+    parents = _find_boundary_parents(dim, Matrix{Int}[c for blocks in boundary for (_, c) in blocks])
 
-    for (sset_id, name) in zip(sset_ids, names)
+    for (blocks, name) in zip(boundary, names)
         temp_elems = Int[]
         temp_sides = Int[]
         temp_side_nodes = Vector{Vector{Int}}(undef, 0)
         temp_nodes = Int[]
 
-        for ent in gmsh.model.getEntitiesForPhysicalGroup(bdim, sset_id)
-            ent_types, ent_elem_tags, ent_node_tags = gmsh.model.mesh.getElements(bdim, ent)
-            for (et, tags, nds) in zip(ent_types, ent_elem_tags, ent_node_tags)
-                bnd_type, _, _, num_nodes_elem, _, _ = gmsh.model.mesh.getElementProperties(et)
-                nn = Int(num_nodes_elem)
-
-                tags = convert(Vector{Int}, tags)
-                nds = convert(Vector{Int}, nds)
-
-                for e in 1:length(tags)
-                    conn = nds[(e - 1) * nn + 1:e * nn]
-                    key = sort(conn)
-
-                    if !haskey(side_map, key)
-                        @warn "Could not find a parent element for boundary $(bnd_type) with nodes $conn in sideset \"$name\"; skipping this boundary element"
-                        continue
-                    end
-
-                    parent_tag, side_num = side_map[key]
-                    push!(temp_elems, parent_tag)
-                    push!(temp_sides, side_num)
-                    push!(temp_side_nodes, conn)
-                    append!(temp_nodes, conn)
+        for (bnd_type, conns) in blocks
+            for conn in eachcol(conns)
+                parent_tag, side_num = length(conn) > 4 ? (0, 0) : parents[_side_key(conn, eachindex(conn))]
+                if parent_tag == 0
+                    @warn "Could not find a parent element for boundary $(bnd_type) with nodes $conn in sideset \"$name\"; skipping this boundary element"
+                    continue
                 end
+
+                push!(temp_elems, parent_tag)
+                push!(temp_sides, side_num)
+                push!(temp_side_nodes, conn)
+                append!(temp_nodes, conn)
             end
         end
 
@@ -317,6 +342,19 @@ function FiniteElementContainers.sidesets(mesh::GmshFile)
     names_map = Dict(zip(sset_ids, names))
 
     return elems, names_map, nodes, sides, side_nodes
+end
+
+@setup_workload begin
+    mesh_dir = joinpath(pkgdir(FiniteElementContainers), "test", "gmsh")
+    @compile_workload begin
+        # quiet, and the calls in FileMesh then do nothing
+        Gmsh.initialize(["-v", "0"])
+        Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+            UnstructuredMesh(joinpath(mesh_dir, "square_meshed_with_tris.msh"))
+            Gmsh.initialize(["-v", "0"])
+            UnstructuredMesh(joinpath(mesh_dir, "cube_hex.geo"))
+        end
+    end
 end
 
 end # module
