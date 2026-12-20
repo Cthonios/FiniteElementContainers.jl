@@ -250,7 +250,8 @@ constrained by `dirichlet_bcs` and `periodic_bcs` in `assembler`, so create
 solvers afterwards.
 
 `physics` and `props` are either one object shared by all element blocks or a
-`NamedTuple` keyed by block name.
+`NamedTuple` or `Dict` keyed by block name. The properties of a block are a vector,
+or a matrix with one column per element.
 
 # Keywords
 - `ics`: vector of [`InitialCondition`](@ref), applied by `initialize!`
@@ -361,21 +362,6 @@ function update_bc_values!(p::AbstractParameters, assembler)
   return nothing
 end
 
-function update_bc_values!(params::Tuple, assembler)
-  for n in 1:length(params)
-    p = params[n]
-    X = coordinates(p)
-    t = current_time(p)
-    update_bc_values!(p.dirichlet_bcs, X, t)
-    # update_bc_values!(p.neumann_bcs, assembler, X, t)
-    # update_bc_values!(p.periodic_bcs, X, t)
-    # # update_bc_values!(p.robin_bcs, assembler, X, t, p.field)
-    # update_source_values!(p.sources, assembler, X, t)
-
-    # update_bc_values!(p[n], assembler)
-  end
-end
-
 """
 $(TYPEDSIGNATURES)
 this doesn't appear to be used.
@@ -435,5 +421,125 @@ $(TYPEDSIGNATURES)
 """
 function update_time!(p::AbstractParameters)
   p.times.time_current = current_time(p.times) + time_step(p.times)
+  return nothing
+end
+
+#######################################################################
+# Block assemblers
+#######################################################################
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Parameters of a mixed problem, created by `create_parameters` for a `BlockSparseMatrixAssembler`.
+
+`field_parameters` has the [`Parameters`](@ref) of each field with its boundary conditions. The
+time, physics, properties and state variables are those of the first field, and `coords`, `field`,
+`field_old` and `hvp_scratch_field` are tuples over the fields.
+"""
+struct BlockParameters{
+  P <: Tuple{Parameters, Vararg{Parameters}}, T, Phys, Props, State, X, U, PSRC
+} <: AbstractParameters
+  field_parameters::P
+  point_source_bcs::PSRC
+  times::T
+  physics::Phys
+  properties::Props
+  state_old::State
+  state_new::State
+  coords::X
+  field::U
+  field_old::U
+  hvp_scratch_field::U
+end
+
+function BlockParameters(ps::Tuple{Parameters, Vararg{Parameters}})
+  p = first(ps)
+  return BlockParameters(
+    ps, map(x -> x.point_source_bcs, ps),
+    p.times, p.physics, p.properties, p.state_old, p.state_new,
+    map(x -> x.coords, ps), map(x -> x.field, ps),
+    map(x -> x.field_old, ps), map(x -> x.hvp_scratch_field, ps)
+  )
+end
+
+KA.get_backend(p::BlockParameters) = KA.get_backend(first(p.field_parameters))
+
+function Base.show(io::IO, p::BlockParameters)
+  println(io, "BlockParameters:")
+  foreach(x -> println(io, x), p.field_parameters)
+end
+
+# the entries of bcs on the variables of each field
+function _split_by_field(vars::Tuple, bcs)
+  for bc in bcs
+    n = count(var -> _find_var_index(var, bc.var_name) !== nothing, vars)
+    n == 0 && _var_not_found_err()
+    n == 1 || _incompatible_block_fields("Several fields have a variable named $(bc.var_name).")
+  end
+  return map(var -> filter(bc -> _find_var_index(var, bc.var_name) !== nothing, bcs), vars)
+end
+
+"""
+    create_parameters(meshes, assembler::BlockSparseMatrixAssembler, physics, props; kwargs...)
+
+`meshes` is a tuple with the mesh of each field, or a single mesh if they share it. The keywords
+are those of a single field. Each boundary condition, initial condition and source is applied to
+the field that has a variable with its name.
+"""
+function create_parameters(
+  meshes::Tuple, assembler::BlockSparseMatrixAssembler, physics, props;
+  times = nothing, kwargs...
+)
+  dofs = assembler.dof
+  length(meshes) == length(dofs) ||
+    _incompatible_block_fields("Got $(length(meshes)) meshes for $(length(dofs)) fields.")
+  if times === nothing
+    times = TimeStepper(0., 0., 1)
+  end
+  vars = map(dof -> dof.var, dofs)
+  split_kwargs = map(bcs -> _split_by_field(vars, bcs), values(kwargs))
+  field_parameters = ntuple(length(dofs)) do i
+    create_parameters(
+      meshes[i], assembler.field_assemblers[i], physics, props;
+      times = times, map(bcs -> bcs[i], split_kwargs)...
+    )
+  end
+  _update_system!(assembler)
+  return BlockParameters(field_parameters)
+end
+
+function create_parameters(mesh, assembler::BlockSparseMatrixAssembler, physics, props; kwargs...)
+  return create_parameters(map(_ -> mesh, assembler.dof), assembler, physics, props; kwargs...)
+end
+
+function initialize!(p::BlockParameters)
+  foreach(initialize!, p.field_parameters)
+  return nothing
+end
+
+function update_bc_values!(p::BlockParameters, assembler::BlockSparseMatrixAssembler)
+  foreach(update_bc_values!, p.field_parameters, assembler.field_assemblers)
+  return nothing
+end
+
+function update_dofs!(asm::BlockSparseMatrixAssembler, p::BlockParameters)
+  update_dofs!(
+    asm, map(x -> x.dirichlet_bcs, p.field_parameters), map(x -> x.periodic_bcs, p.field_parameters)
+  )
+  return nothing
+end
+
+function _update_field!(p::BlockParameters)
+  foreach(_update_field!, p.field_parameters)
+  return nothing
+end
+
+function _update_for_assembly!(p::BlockParameters, dofs::DofManagers, Uu)
+  foreach(_update_for_assembly!, p.field_parameters, dofs, _field_views(Uu, dofs))
+  return nothing
+end
+
+function _update_for_assembly!(p::BlockParameters, dofs::DofManagers, Uu, Vu)
+  foreach(_update_for_assembly!, p.field_parameters, dofs, _field_views(Uu, dofs), _field_views(Vu, dofs))
   return nothing
 end

@@ -85,6 +85,9 @@ update_field_unknowns!(U, dof, Uu)
 stats.solved
 ```
 
+For [several fields](@ref "Several fields"), pass the functions and all Dirichlet conditions to
+`BlockSparseMatrixAssembler((u, p), dbcs)`. See `examples/cooks_membrane/script_mpi.jl` in the repository.
+
 Each rank writes its own file. With `true` as third argument they are joined with `epu` on closing.
 
 ```@example mpi
@@ -117,6 +120,7 @@ mpiexec -n 4 julia --project script.jl
 
 ## Limitations
 
+- Every part needs elements of every block of the mesh.
 - Periodic boundary conditions raise an `ArgumentError`.
 - Of the Krylov.jl methods, only the conjugate gradient method is set up for distributed vectors.
 - `IterativeLinearSolver`, `NewtonSolver` and `QuasiStaticIntegrator` need a serial assembler.

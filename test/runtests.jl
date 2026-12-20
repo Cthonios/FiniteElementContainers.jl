@@ -79,6 +79,7 @@ backends = _get_backends()
 include("physics/Laplace.jl")
 include("physics/Mechanics.jl")
 include("physics/Poisson.jl")
+include("physics/TwoFieldMechanics.jl")
 
 # common tests
 if "--regression-tests" in ARGS

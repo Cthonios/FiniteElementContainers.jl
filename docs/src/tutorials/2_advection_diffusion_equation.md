@@ -6,7 +6,7 @@ CurrentModule = FiniteElementContainers
 
 You will learn how to
 
-- store parameters in a physics,
+- pass coefficients to the kernels as properties,
 - handle a problem with a non-symmetric stiffness,
 - choose a suitable iterative solver.
 
@@ -40,15 +40,22 @@ The second term of ``K_{ab}`` changes when ``a`` and ``b`` are swapped, so the s
 
 ## Defining the physics
 
-The velocity is stored in the physics as an `SVector` with its size `ND` as a type parameter.
+The physics says *which* equation is solved. The values of its coefficients are *properties*. They are not stored in the physics but passed to
+`create_parameters`, and the kernels receive them in `props_el`. The same physics then works for any velocity, also for one
+that differs between blocks or elements, as [Tutorial 5](@ref "Tutorial 5: Solid mechanics") shows.
+
+Here the properties are the components of the velocity, so their number `NP` is the dimension `ND`.
 
 ```@example advection
 using FiniteElementContainers
 using LinearAlgebra
 using StaticArrays
 
-struct AdvectionDiffusion{ND} <: AbstractPhysics{1, 0, 0}
-    v::SVector{ND, Float64}
+struct AdvectionDiffusion{ND} <: AbstractPhysics{1, ND, 0}
+end
+
+function velocity(::AdvectionDiffusion{ND}, props_el) where ND
+    return SVector{ND, Float64}(ntuple(i -> props_el[i], Val(ND)))
 end
 
 function FiniteElementContainers.residual(
@@ -57,7 +64,8 @@ function FiniteElementContainers.residual(
 )
     (; N, ∇N_X, JxW) = interps = map_interpolants(interps, x_el)
     ∇u_q = unpack_field(interpolate_field_gradients(physics, interps, u_el), 1)
-    return JxW * (∇N_X * ∇u_q + dot(physics.v, ∇u_q) * N)
+    v = velocity(physics, props_el)
+    return JxW * (∇N_X * ∇u_q + dot(v, ∇u_q) * N)
 end
 
 function FiniteElementContainers.stiffness(
@@ -65,7 +73,8 @@ function FiniteElementContainers.stiffness(
     u_el, u_el_old, state_old_q, state_new_q, props_el
 )
     (; N, ∇N_X, JxW) = map_interpolants(interps, x_el)
-    return JxW * (∇N_X * ∇N_X' + N * (∇N_X * physics.v)')
+    v = velocity(physics, props_el)
+    return JxW * (∇N_X * ∇N_X' + N * (∇N_X * v)')
 end
 ```
 
@@ -81,8 +90,8 @@ mesh = UnstructuredMesh("mug.e")
 V = FunctionSpace(mesh, H1Field, Lagrange)
 u = ScalarFunction(V, "u")
 
-physics = AdvectionDiffusion(SVector{3, Float64}(0.0, 0.0, 1.0))
-props = create_properties(physics)
+physics = AdvectionDiffusion{3}()
+props = [0.0, 0.0, 1.0]
 
 one_bc(x, t) = 1.0
 zero_bc(x, t) = 0.0

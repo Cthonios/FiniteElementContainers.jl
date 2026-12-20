@@ -49,6 +49,10 @@ function FEC.UnstructuredMesh(mesh_file::String, num_ranks::Int, ranks::Abstract
 	return PUnstructuredMesh(mesh, mesh_file, num_ranks, ranks)
 end
 
+function FEC.linear_mesh(mesh::PUnstructuredMesh)
+	return PUnstructuredMesh(map(linear_mesh, mesh.mesh), mesh.mesh_file, mesh.num_ranks, mesh.ranks)
+end
+
 #######################################################################
 # FunctionSpace stuff
 #######################################################################
@@ -122,9 +126,13 @@ struct PDofManager{FP, SP, FU, OU, D, R, Var}
 end
 
 function FEC.create_field(dof::PDofManager)
-	local_fields = map(create_field, dof.local_dof_managers)
+	local_fields = map(_local_field, dof.local_dof_managers)
 	return PVector(local_fields, dof.field_partition)
 end
+
+_local_field(dof::DofManager) = create_field(dof)
+# the local dof managers are condensed, so these are all dofs of every field
+_local_field(dofs::Tuple) = create_unknowns(dofs)
 
 function FEC.create_unknowns(dof::PDofManager)
 	return pzeros(dof.solution_partition)
@@ -142,6 +150,24 @@ function FEC.update_field_unknowns!(U::PVector, dof::PDofManager, Uu::PVector)
 	end
 	consistent!(U) |> wait
 	return nothing
+end
+
+# unknowns are numbered contiguously per rank
+function _number_unknowns(field_partition, own_unknown_to_field)
+	n_own = map(length, own_unknown_to_field)
+	n_unknowns = reduction(+, n_own; destination = :all, init = 0) |> PartitionedArrays.getany
+	solution_partition = variable_partition(n_own, n_unknowns)
+
+	f2u_vector = pfill(FEC.DIRICHLET_DOF, field_partition)
+	map(local_values(f2u_vector), own_unknown_to_field, solution_partition) do f2u, own_to_field, indices
+		own_gids = own_to_global(indices)
+		for k in eachindex(own_to_field)
+			f2u[own_to_field[k]] = own_gids[k]
+		end
+	end
+	consistent!(f2u_vector) |> wait
+	field_to_unknown = local_values(f2u_vector)
+	return solution_partition, field_to_unknown
 end
 
 """
@@ -186,19 +212,7 @@ function FEC.DofManager(
 		return [i for i in eachindex(owners) if owners[i] == rank && !insorted(i, ddofs)]
 	end
 
-	n_own = map(length, own_unknown_to_field)
-	n_unknowns = reduction(+, n_own; destination = :all, init = 0) |> PartitionedArrays.getany
-	solution_partition = variable_partition(n_own, n_unknowns)
-
-	f2u_vector = pfill(FEC.DIRICHLET_DOF, field_partition)
-	map(local_values(f2u_vector), own_unknown_to_field, solution_partition) do f2u, own_to_field, indices
-		own_gids = own_to_global(indices)
-		for k in eachindex(own_to_field)
-			f2u[own_to_field[k]] = own_gids[k]
-		end
-	end
-	consistent!(f2u_vector) |> wait
-	field_to_unknown = local_values(f2u_vector)
+	solution_partition, field_to_unknown = _number_unknowns(field_partition, own_unknown_to_field)
 
 	# local dof managers agree with the owner's view of constrained dofs
 	map(local_dof_managers, field_to_unknown) do dof_local, f2u
@@ -221,6 +235,34 @@ function FEC.DofManager(
 	::String
 )
 	return DofManager(u, dbcs, pbcs)
+end
+
+# The dofs of several fields one after another, both locally and globally, so
+# that the coupled system is distributed like that of a single field.
+function _stack_dof_managers(dofs::Tuple{PDofManager, Vararg{PDofManager}})
+	ranks = first(dofs).ranks
+	field_partitions = map(dof -> dof.field_partition, dofs)
+	n_global = map(x -> PartitionedArrays.getany(map(global_length, x)), field_partitions)
+	offsets = cumsum(n_global) .- n_global
+
+	field_partition = map(ranks, field_partitions...) do rank, indices...
+		gids = mapreduce((x, offset) -> collect(Int, local_to_global(x)) .+ offset, vcat, indices, offsets)
+		owners = mapreduce(x -> collect(Int32, local_to_owner(x)), vcat, indices)
+		return LocalIndices(sum(n_global), rank, gids, owners)
+	end
+
+	local_dof_managers = map(tuple, map(dof -> dof.local_dof_managers, dofs)...)
+	own_unknown_to_field = map(local_dof_managers, map(dof -> dof.own_unknown_to_field, dofs)...) do local_dofs, ids...
+		n_local = map(length, local_dofs)
+		return mapreduce((x, offset) -> x .+ offset, vcat, ids, cumsum(n_local) .- n_local)
+	end
+	solution_partition, field_to_unknown = _number_unknowns(field_partition, own_unknown_to_field)
+
+	return PDofManager(
+		field_partition, solution_partition,
+		field_to_unknown, own_unknown_to_field,
+		local_dof_managers, ranks, map(dof -> dof.var, dofs)
+	)
 end
 
 #######################################################################
@@ -437,8 +479,21 @@ function ResidualPlan(field_to_unknown, solution_partition)
 	return ResidualPlan(snd_field, rcv_own, ex)
 end
 
+# fields indexed one after another
+struct StackedFields{F}
+	fields::F
+end
+
+_stacked(field) = field
+_stacked(field::FEC.BlockField) = StackedFields(field.fields)
+Base.@propagate_inbounds Base.getindex(s::StackedFields, i::Int) = _stacked_getindex(i, s.fields...)
+Base.@propagate_inbounds _stacked_getindex(i, field) = field[i]
+Base.@propagate_inbounds function _stacked_getindex(i, field, fields...)
+	return i <= length(field) ? field[i] : _stacked_getindex(i - length(field), fields...)
+end
+
 function _pack_residual!(R_own, local_asm, own_to_field, snd_field, buffer_snd)
-	storage = local_asm.residual_storage
+	storage = _stacked(local_asm.residual_storage)
 	@inbounds for k in eachindex(own_to_field)
 		R_own[k] = storage[own_to_field[k]]
 	end
@@ -591,6 +646,42 @@ function FEC.SparseMatrixAssembler(dof::PDofManager; use_inplace_methods::Bool =
 			_matrix_entries(fspace, f2u, ND)
 		end
 	)
+	return _distributed_assembler(local_assemblers, dof, Is, Js, entries)
+end
+
+# the entries of the local patterns between two unknowns
+function _matrix_entries(asm::FEC.BlockSparseMatrixAssembler, field_to_unknown)
+	pattern = asm.matrix_pattern
+	Is, Js = field_to_unknown[pattern.Is], field_to_unknown[pattern.Js]
+	ids = findall((Is .> 0) .& (Js .> 0))
+	return Is[ids], Js[ids], pattern.unknown_dofs[ids]
+end
+
+"""
+$(TYPEDSIGNATURES)
+Distributed assembler for several fields. Every rank must have the same elements in the meshes
+of all fields, so decompose one mesh and use [`linear_mesh`](@ref) for lower order fields.
+"""
+function FEC.BlockSparseMatrixAssembler(
+	dofs::Tuple{PDofManager, Vararg{PDofManager}};
+	use_inplace_methods::Bool = false
+)
+	dof = _stack_dof_managers(dofs)
+	local_assemblers = map(dof.local_dof_managers) do local_dofs
+		BlockSparseMatrixAssembler(local_dofs; use_inplace_methods = use_inplace_methods)
+	end
+	Is, Js, entries = tuple_of_arrays(map(_matrix_entries, local_assemblers, dof.field_to_unknown))
+	return _distributed_assembler(local_assemblers, dof, Is, Js, entries)
+end
+
+function FEC.BlockSparseMatrixAssembler(
+	vars::Tuple{PFunction, Vararg{PFunction}}, dbcs::AbstractVector{<:DirichletBC};
+	kwargs...
+)
+	return BlockSparseMatrixAssembler(map(DofManager, vars, FEC._split_by_field(vars, dbcs)); kwargs...)
+end
+
+function _distributed_assembler(local_assemblers, dof, Is, Js, entries)
 	rows = dof.solution_partition
 	K = psparse(Is, Js, map(x -> zeros(Float64, length(x)), Is), rows, rows) |> fetch
 	stiffness_plan = StiffnessPlan(K, Is, Js, entries)
@@ -676,12 +767,33 @@ function FEC.create_parameters(
 	asm::PSparseMatrixAssembler,
 	physics,
 	props;
+	times = nothing,
 	kwargs...
 )
+	# ranks in the same process must not advance the time of each other
 	local_parameters = map(mesh.mesh, asm.local_assemblers) do local_mesh, local_asm
-		create_parameters(local_mesh, local_asm, physics, props; kwargs...)
+		create_parameters(local_mesh, local_asm, physics, props; times = deepcopy(times), kwargs...)
 	end
 	return PParameters(local_parameters)
+end
+
+function FEC.create_parameters(
+	meshes::Tuple{PUnstructuredMesh, Vararg{PUnstructuredMesh}},
+	asm::PSparseMatrixAssembler,
+	physics,
+	props;
+	times = nothing,
+	kwargs...
+)
+	local_parameters = map(asm.local_assemblers, map(x -> x.mesh, meshes)...) do local_asm, local_meshes...
+		create_parameters(local_meshes, local_asm, physics, props; times = deepcopy(times), kwargs...)
+	end
+	return PParameters(local_parameters)
+end
+
+function FEC.update_time!(p::PParameters)
+	map(FEC.update_time!, p.local_parameters)
+	return nothing
 end
 
 function FEC.update_bc_values!(p::PParameters, asm::PSparseMatrixAssembler)
@@ -691,9 +803,21 @@ function FEC.update_bc_values!(p::PParameters, asm::PSparseMatrixAssembler)
 	return nothing
 end
 
+_update_local_dirichlet_bcs!(U, p) = update_field_dirichlet_bcs!(U, p.dirichlet_bcs)
+
+function _update_local_dirichlet_bcs!(U, p::FEC.BlockParameters)
+	offset = 0
+	foreach(p.field_parameters) do p_field
+		n = length(p_field.field)
+		update_field_dirichlet_bcs!(view(U, (offset + 1):(offset + n)), p_field.dirichlet_bcs)
+		offset += n
+	end
+	return nothing
+end
+
 function FEC.update_field_dirichlet_bcs!(U::PVector, p::PParameters)
 	map(partition(U), p.local_parameters) do U_local, local_p
-		update_field_dirichlet_bcs!(U_local, local_p.dirichlet_bcs)
+		_update_local_dirichlet_bcs!(U_local, local_p)
 	end
 	consistent!(U) |> wait
 	return nothing

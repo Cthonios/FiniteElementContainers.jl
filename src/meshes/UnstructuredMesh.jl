@@ -114,4 +114,65 @@ function copy_mesh(mesh::UnstructuredMesh, new_file::String)
   return nothing
 end
 
+# a mesh that was not read from a file
+copy_mesh(mesh::UnstructuredMesh{Nothing}, new_file::String) = write_to_file(mesh, new_file)
+num_dimensions(mesh::UnstructuredMesh{Nothing}) = size(mesh.nodal_coords, 1)
+
+# linear element type and its number of nodes
+const _linear_element = Dict{String, Tuple{String, Int}}(
+  "QUAD9"   => ("QUAD4", 4),
+  "TRI6"    => ("TRI3", 3),
+  "TETRA10" => ("TETRA4", 4),
+  "TETRA15" => ("TETRA4", 4)
+)
+# number of vertices of a side from its number of nodes
+const _num_side_vertices = Dict(3 => 2, 6 => 3, 7 => 3, 9 => 4)
+
+"""
+$(TYPEDSIGNATURES)
+The mesh with the same elements as the quadratic `mesh` but only their vertices as nodes. Both
+meshes number their elements the same way, as needed for the fields of a
+[`BlockSparseMatrixAssembler`](@ref), e.g. the pressure of a Taylor-Hood element.
+"""
+function linear_mesh(mesh::UnstructuredMesh)
+  el_types, el_conns = empty(mesh.element_types), empty(mesh.element_conns)
+  for name in block_names(mesh)
+    type = uppercase(mesh.element_types[name])
+    haskey(_linear_element, type) || throw(ArgumentError(
+      "linear_mesh does not support the element type $type of block $name"
+    ))
+    el_types[name], n_vertices = _linear_element[type]
+    el_conns[name] = mesh.element_conns[name][1:n_vertices, :]
+  end
+
+  nodes = sort!(unique(mapreduce(vec, vcat, values(el_conns))))
+  new_ids = zeros(eltype(mesh.node_id_map), size(mesh.nodal_coords, 2))
+  new_ids[nodes] .= eachindex(nodes)
+  map!(conn -> new_ids[conn], values(el_conns))
+  keep_vertices(ids) = filter!(!iszero, new_ids[ids])
+
+  side_nodes = empty(mesh.sideset_side_nodes)
+  for (name, sides) in mesh.sideset_sides
+    old = mesh.sideset_side_nodes[name]
+    n_nodes = isempty(sides) ? 0 : length(old) ÷ length(sides)
+    n_vertices = get(_num_side_vertices, n_nodes, n_nodes)
+    vertices = reshape(old, n_nodes, length(sides))[1:n_vertices, :]
+    side_nodes[name] = reshape(new_ids[vertices], 1, length(vertices))
+  end
+
+  return UnstructuredMesh(
+    nothing,
+    H1Field(mesh.nodal_coords[:, nodes]),
+    mesh.element_block_names, mesh.element_block_names_map,
+    el_types, el_conns,
+    mesh.element_id_map, mesh.element_id_maps,
+    mesh.node_id_map[nodes],
+    mesh.nodeset_names,
+    Dict(name => keep_vertices(ids) for (name, ids) in mesh.nodeset_nodes),
+    mesh.sideset_names, mesh.sideset_elems,
+    Dict(name => keep_vertices(ids) for (name, ids) in mesh.sideset_nodes),
+    mesh.sideset_sides, side_nodes
+  )
+end
+
 # TODO write a show method

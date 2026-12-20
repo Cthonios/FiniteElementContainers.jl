@@ -24,6 +24,7 @@ Create them after [`create_parameters`](@ref), because the size of the system de
 
 The second argument of `IterativeLinearSolver` is the name of a method of
 [Krylov.jl](https://jso.dev/Krylov.jl/stable/). There is no preconditioner yet, so hard problems can converge slowly.
+[Tutorial 9](@ref "Tutorial 9: Stokes flow with an iterative solver") shows how to call Krylov.jl with one.
 
 ## Newton's method
 

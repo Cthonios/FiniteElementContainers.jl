@@ -33,8 +33,7 @@ K_{ab} = \int_\Omega \left(\frac{c}{\Delta t} N_a N_b + \nabla N_a\cdot\nabla N_
 ## Defining the physics
 
 The kernels receive the time step `dt` and the element values `u_el_old` of the previous step.
-The coefficient ``c`` is a material property this time (`NP = 1`), so `create_properties` has
-to be defined. The values arrive in `props_el`.
+The coefficient ``c`` is a material property (`NP = 1`), which arrives in `props_el`.
 
 ```@example transient
 using FiniteElementContainers
@@ -42,8 +41,6 @@ using LinearAlgebra
 
 struct TransientDiffusion <: AbstractPhysics{1, 1, 0}
 end
-
-FiniteElementContainers.create_properties(::TransientDiffusion) = [20.0]
 
 function FiniteElementContainers.residual(
     physics::TransientDiffusion, interps, x_el, t, dt,
@@ -86,7 +83,7 @@ n_steps = 75
 times = TimeStepper(0.0, 75.0, n_steps)
 
 physics = TransientDiffusion()
-props = create_properties(physics)
+props = [20.0] # c
 asm = SparseMatrixAssembler(u)
 p = create_parameters(mesh, asm, physics, props; dirichlet_bcs = dbcs, times = times)
 integrator = QuasiStaticIntegrator(NewtonSolver(DirectLinearSolver(asm)))
@@ -111,6 +108,12 @@ current_time(p)
 ```
 
 ![Transient solution](assets/transient.gif)
+
+The same at four times:
+
+![Solution at t = 5, 15, 35 and 75](assets/transient.png)
+
+The heat spreads quickly at first and then ever slower, as the solution approaches the steady state.
 
 ## Starting from an initial condition
 

@@ -87,14 +87,15 @@ $(TYPEDEF)
 $(TYPEDFIELDS)
 Element level matrix over the values of a sparse matrix, such as a stiffness
 or mass matrix, handed to the in-place kernels. Each element owns a column
-major block of ```NDOF * NDOF``` values starting after ```offset```, so
+major block of ```NROW * NCOL``` values starting after ```offset```, so
 ```K_el[i, j]``` is that element's entry for element local dofs ```i``` and
-```j``` and no element matrix is stored.
+```j``` and no element matrix is stored. It is square unless it couples two
+fields of a block assembler.
 
 A quadrature point contribution ```K_q::SMatrix``` is added into the sparse
 matrix values with ```K_el += K_q``` (or ```K_el -= K_q```).
 """
-struct ElementMatrix{T, S <: AbstractVector{T}, NDOF} <: AbstractMatrix{T}
+struct ElementMatrix{T, S <: AbstractVector{T}, NROW, NCOL} <: AbstractMatrix{T}
   storage::S
   offset::Int
 end
@@ -104,23 +105,27 @@ $(TYPEDSIGNATURES)
 Element level matrix over the values ```storage``` of a block for the
 element ```e``` of that block.
 """
+@inline function ElementMatrix(storage::AbstractVector, ::Val{NDOF}, e::Int) where NDOF
+  return ElementMatrix(storage, Val(NDOF), Val(NDOF), e)
+end
+
 @inline function ElementMatrix(
-  storage::S, ::Val{NDOF}, e::Int
-) where {T, S <: AbstractVector{T}, NDOF}
-  return ElementMatrix{T, S, NDOF}(storage, (e - 1) * NDOF * NDOF)
+  storage::S, ::Val{NROW}, ::Val{NCOL}, e::Int
+) where {T, S <: AbstractVector{T}, NROW, NCOL}
+  return ElementMatrix{T, S, NROW, NCOL}(storage, (e - 1) * NROW * NCOL)
 end
 
 Base.IndexStyle(::Type{<:ElementMatrix}) = IndexLinear()
-Base.size(::ElementMatrix{T, S, NDOF}) where {T, S, NDOF} = (NDOF, NDOF)
+Base.size(::ElementMatrix{T, S, NROW, NCOL}) where {T, S, NROW, NCOL} = (NROW, NCOL)
 
 @inline function Base.getindex(K_el::ElementMatrix, i::Int)
   @boundscheck checkbounds(K_el, i)
   return K_el.storage[K_el.offset + i]
 end
 
-@inline function Base.getindex(K_el::ElementMatrix{T, S, NDOF}, i::Int, j::Int) where {T, S, NDOF}
+@inline function Base.getindex(K_el::ElementMatrix{T, S, NROW}, i::Int, j::Int) where {T, S, NROW}
   @boundscheck checkbounds(K_el, i, j)
-  return K_el.storage[K_el.offset + i + NDOF * (j - 1)]
+  return K_el.storage[K_el.offset + i + NROW * (j - 1)]
 end
 
 @inline function Base.setindex!(K_el::ElementMatrix, v, i::Int)
@@ -129,17 +134,17 @@ end
   return K_el
 end
 
-@inline function Base.setindex!(K_el::ElementMatrix{T, S, NDOF}, v, i::Int, j::Int) where {T, S, NDOF}
+@inline function Base.setindex!(K_el::ElementMatrix{T, S, NROW}, v, i::Int, j::Int) where {T, S, NROW}
   @boundscheck checkbounds(K_el, i, j)
-  K_el.storage[K_el.offset + i + NDOF * (j - 1)] = v
+  K_el.storage[K_el.offset + i + NROW * (j - 1)] = v
   return K_el
 end
 
 # K_el += K_q and K_el -= K_q accumulate into the sparse matrix values and
 # return K_el itself, so the rebinding of K_el is a no-op. Both are column major.
 @inline function Base.:+(
-  K_el::ElementMatrix{T1, S, NDOF}, K_q::SMatrix{NDOF, NDOF, T2, L}
-) where {T1, S, NDOF, T2, L}
+  K_el::ElementMatrix{T1, S, NROW, NCOL}, K_q::SMatrix{NROW, NCOL, T2, L}
+) where {T1, S, NROW, NCOL, T2, L}
   for i in 1:L
     @inbounds K_el[i] += K_q[i]
   end
@@ -147,8 +152,8 @@ end
 end
 
 @inline function Base.:-(
-  K_el::ElementMatrix{T1, S, NDOF}, K_q::SMatrix{NDOF, NDOF, T2, L}
-) where {T1, S, NDOF, T2, L}
+  K_el::ElementMatrix{T1, S, NROW, NCOL}, K_q::SMatrix{NROW, NCOL, T2, L}
+) where {T1, S, NROW, NCOL, T2, L}
   for i in 1:L
     @inbounds K_el[i] -= K_q[i]
   end
@@ -475,7 +480,7 @@ _num_nodes(c::Union{GradientsAndGradientsContribution, GradientsAndValuesContrib
 
 # K_(a, r + i)(b, c + k) ⊕= _entry(c, a, i, b, k)
 @inline function _accumulate!(
-  K_el::ElementMatrix{T1, S, NDOF}, c::AbstractElementMatrixContribution, op
+  K_el::ElementMatrix{T1, S, NDOF, NDOF}, c::AbstractElementMatrixContribution, op
 ) where {T1, S, NDOF}
   NF, NN = _num_fields(c), _num_nodes(c)
   @boundscheck NDOF == NN * NF || throw(DimensionMismatch())
@@ -497,7 +502,7 @@ end
 # NOTE a type held in a local, e.g. TS, must not be captured by a closure. It is
 # stored as a DataType, which is a dynamic dispatch on older versions of julia.
 @inline function _accumulate!(
-  K_el::ElementMatrix{T1, S, NDOF}, c::GradientsAndGradientsContribution{ND, NF, NN, L, T, V}, op
+  K_el::ElementMatrix{T1, S, NDOF, NDOF}, c::GradientsAndGradientsContribution{ND, NF, NN, L, T, V}, op
 ) where {T1, S, NDOF, ND, NF, NN, L, T, V <: Tensors.AbstractTensor{4}}
   @boundscheck NDOF == NN * NF || throw(DimensionMismatch())
   (; ∇N_X, A, row_offset, col_offset) = c
@@ -528,7 +533,7 @@ end
 
 # mass like matrices are diagonal in the fields
 @inline function _accumulate!(
-  M_el::ElementMatrix{T1, S, NDOF}, c::ValuesAndValuesContribution{NF, NN}, op
+  M_el::ElementMatrix{T1, S, NDOF, NDOF}, c::ValuesAndValuesContribution{NF, NN}, op
 ) where {T1, S, NDOF, NF, NN}
   @boundscheck NDOF == NN * NF || throw(DimensionMismatch())
   (; N, ρ, row_offset, col_offset, ncomponents) = c

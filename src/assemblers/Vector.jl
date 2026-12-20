@@ -36,7 +36,7 @@ function assemble_vector!(
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
   return_type = AssembledVector()
-  conns = fspace.elem_conns
+  conns = connectivity(fspace)
   backend = KA.get_backend(storage)
   for color in 1:num_colors(fspace)
     foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
@@ -87,16 +87,16 @@ function _assemble_vector_block!(
   physics::AbstractPhysics,
   t::T, dt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  block_elem_ids, conns_all, ref_fe::ReferenceFE,
-  X::AbstractField, U::Solution, U_old::Solution, 
+  block_elem_ids, conns_all, ref_fe::RefFEOrRefFEs,
+  X::FieldOrFields, U::Solution, U_old::Solution, 
   return_type::R;
   gpu_block_size = 256
 ) where {
   T        <: Number,
-  Solution <: AbstractField,
+  Solution <: FieldOrFields,
   R        <: AssembledReturnType
 }
-  conns = conns_all.data
+  conns = _connectivity_data(conns_all)
   coffset = block_offset(conns_all, b)
   foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
@@ -117,14 +117,14 @@ function _assemble_vector_block!(
   physics::AbstractPhysics,
   t::T, Δt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  block_elem_ids, conns_all, ref_fe::ReferenceFE,
-  X::AbstractField, U::Solution, U_old::Solution;
+  block_elem_ids, conns_all, ref_fe::RefFEOrRefFEs,
+  X::FieldOrFields, U::Solution, U_old::Solution;
   gpu_block_size = 256
 ) where {
   T        <: Number,
-  Solution <: AbstractField
+  Solution <: FieldOrFields
 }
-  conns = conns_all.data
+  conns = _connectivity_data(conns_all)
   coffset = block_offset(conns_all, b)
   foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)

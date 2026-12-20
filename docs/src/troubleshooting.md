@@ -40,7 +40,7 @@ Other common errors:
 
 | Message | Cause |
 |:--|:--|
-| `You need to implement the create_properties method` | The physics has `NP > 0`. Define `FiniteElementContainers.create_properties(physics)`. |
+| `You need to implement the create_properties method` | The physics has `NP > 0`, so `create_properties(physics)` has no default. Pass the values of the properties to `create_parameters` instead. |
 | `BlockMismatchError` | The names in `physics` or `props` are not the names of the element blocks. Compare with `block_names(mesh)`. |
 | `KeyError` for a set name | The mesh has no node set or side set of that name. Print the mesh to see the names. |
 | `MethodError` for `Sources` or `RobinBCs` | Write the vector with its type, `Source[...]` or `RobinBC[...]`. |

@@ -51,11 +51,7 @@ struct NeoHookean{
     NF, Form <: AbstractElementFormulation{<:Any, NF}
 } <: AbstractPhysics{NF, 2, 0}
     formulation::Form
-    κ::Float64
-    μ::Float64
 end
-
-FiniteElementContainers.create_properties(physics::NeoHookean) = [physics.κ, physics.μ]
 
 @inline function strain_energy(∇u, props)
     κ, μ = props[1], props[2]
@@ -136,7 +132,8 @@ The mesh file is [`cube.geo`](../assets/cube.geo).
 ```@example inplace
 mesh = UnstructuredMesh("cube.geo")
 u = VectorFunction(FunctionSpace(mesh, H1Field, Lagrange), "displ")
-physics = NeoHookean(ThreeDimensional(), 10.0, 1.0)
+physics = NeoHookean(ThreeDimensional())
+props = [10.0, 1.0] # κ, μ
 
 fixed(x, t) = 0.0
 stretch(x, t) = 0.5 * t
@@ -149,7 +146,7 @@ dbcs = [
 
 asm = SparseMatrixAssembler(u; use_inplace_methods = true)
 p = create_parameters(
-    mesh, asm, physics, create_properties(physics);
+    mesh, asm, physics, props;
     dirichlet_bcs = dbcs, times = TimeStepper(0.0, 1.0, 10)
 )
 integrator = QuasiStaticIntegrator(NewtonSolver(DirectLinearSolver(asm)))
@@ -181,7 +178,7 @@ displacement, and the sideways stress has to vanish because those sides are free
 ```@example inplace
 λt = 1 + minimum(p.field[2, :])
 ∇u = Tensor{2, 3, Float64, 9}((0.5, 0, 0, 0, λt - 1, 0, 0, 0, λt - 1))
-P = Tensors.gradient(z -> strain_energy(z, create_properties(physics)), ∇u)
+P = Tensors.gradient(z -> strain_energy(z, props), ∇u)
 @assert abs(P[2, 2]) < 1e-8 && P[1, 1] > 0.1 # hide
 (λt = λt, P_axial = P[1, 1], P_lateral_is_zero = abs(P[2, 2]) < 1e-8)
 ```

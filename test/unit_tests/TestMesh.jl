@@ -324,3 +324,30 @@ end
   test_mesh_topology()
   test_mesh_coloring()
 end
+
+@testset "Quadratic tetrahedra from gmsh" begin
+  mesh = UnstructuredMesh(joinpath(@__DIR__, "..", "gmsh", "cube_tet10.geo"))
+  X, conns = mesh.nodal_coords, mesh.element_conns["cube"]
+  # each edge node is in the middle of the vertices the shape functions expect
+  for (n, (i, j)) in enumerate(((1, 2), (2, 3), (3, 1), (1, 4), (2, 4), (3, 4)))
+    @test X[:, conns[4 + n, :]] ≈ (X[:, conns[i, :]] + X[:, conns[j, :]]) / 2
+  end
+
+  # the integral of y^2 over a side is 1/3, and 0 over all other sides
+  for (name, x) in (("left", 0.), ("right", 1.))
+    @test all(X[1, mesh.sideset_nodes[name]] .≈ x)
+    u = ScalarFunction(FunctionSpace(mesh, H1Field, Lagrange), "u")
+    asm = SparseMatrixAssembler(u)
+    physics = Poisson((x, t) -> 0.)
+    nbcs = [NeumannBC("u", (x, t) -> SVector{1, Float64}(x[2]^2), name)]
+    p = create_parameters(mesh, asm, physics, create_properties(physics); neumann_bcs = nbcs)
+    update_bc_values!(p, asm)
+    fill!(asm.residual_storage.data, 0.)
+    assemble_vector_neumann_bc!(asm, create_unknowns(asm), p)
+    @test sum(residual(asm)) ≈ 1 / 3
+    @test sum(X[1, :] .* asm.residual_storage[1, :]) ≈ x / 3 atol = 1e-12
+  end
+
+  mesh_p = linear_mesh(mesh)
+  @test mesh_p.nodal_coords[:, mesh_p.element_conns["cube"]] ≈ X[:, conns[1:4, :]]
+end

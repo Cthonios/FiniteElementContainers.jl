@@ -1,5 +1,6 @@
 include("TestAssemblers.jl")
 include("TestBCs.jl")
+include("TestBlockAssemblers.jl")
 include("TestBlockOrdering.jl")
 include("TestDofManagers.jl")
 include("TestElementAssembly.jl")

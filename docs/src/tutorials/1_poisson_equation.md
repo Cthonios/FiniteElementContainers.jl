@@ -52,7 +52,10 @@ by the integration weight `JxW`.
 
 A physics is a subtype of `AbstractPhysics{NF, NP, NS}`, with `NF` fields per node, `NP`
 material properties and `NS` state variables. Poisson's equation has one field and nothing
-else. We store ``f`` in the struct to make it easy to change.
+else. The function ``f`` is part of the equation, so we store it in the struct.
+
+Values of material properties do *not* belong in the struct. They are passed separately, so that they can differ between
+blocks and elements. [Tutorial 2](@ref "Tutorial 2: Advection-diffusion equation") is the first one with properties.
 
 ```@example poisson
 using FiniteElementContainers
@@ -130,7 +133,7 @@ f(x, t) = 2 * π^2 * sin(2π * x[1]) * sin(2π * x[2])
 zero_bc(x, t) = 0.0
 
 physics = Poisson(f)
-props = create_properties(physics)
+props = create_properties(physics) # empty, because NP = 0
 dbcs = [DirichletBC("u", zero_bc; sideset_name = "boundary")]
 nothing # hide
 ```

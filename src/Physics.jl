@@ -5,8 +5,9 @@ Supertype of all physics, with `NF` fields per node, `NP` material properties
 and `NS` state variables per quadrature point.
 
 A physics implements the kernels its problem needs, usually [`residual`](@ref) and
-[`stiffness`](@ref), and, if `NP > 0` or `NS > 0`, [`create_properties`](@ref)
-and [`create_initial_state`](@ref).
+[`stiffness`](@ref), and, if `NS > 0`, [`create_initial_state`](@ref). The values
+of the properties are not part of the physics. They are passed to
+[`create_parameters`](@ref) and can differ between blocks and elements.
 """
 abstract type AbstractPhysics{NF, NP, NS} end
 num_fields(::AbstractPhysics{NF, NP, NS}) where {NF, NP, NS} = NF
@@ -184,6 +185,9 @@ end
 
 """
 $(TYPEDSIGNATURES)
+Properties of a physics without any (`NP = 0`). Otherwise pass the values to
+[`create_parameters`](@ref), or define a method `create_properties(physics, inputs)`
+that computes them from other constants.
 """
 function create_properties(physics::AbstractPhysics{NF, NP, NS}) where {NF, NP, NS}
   @assert false "You need to implement the create_properties method for physics $(physics) or 

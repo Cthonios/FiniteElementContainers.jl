@@ -8,6 +8,17 @@ $(TYPEDSIGNATURES)
 """
 KA.get_backend(asm::AbstractAssembler) = KA.get_backend(asm.dof)
 
+# The kernels run on one field or, for block assemblers, on a tuple of fields.
+const FieldOrFields = Union{AbstractField, Tuple{AbstractField, Vararg{AbstractField}}}
+const RefFEOrRefFEs = Union{ReferenceFE, Tuple{ReferenceFE, Vararg{ReferenceFE}}}
+
+@inline _connectivity_data(conns) = conns.data
+@inline _element_matvec(K_el, v_el) = K_el * v_el
+@inline _num_quadrature_points(ref_fe) = num_cell_quadrature_points(ref_fe)
+
+# number of rows of the assembled system
+_num_system_dofs(dof::DofManager) = _is_condensed(dof) ? length(dof) : length(dof.unknown_dofs)
+
 abstract type AssembledReturnType end
 abstract type AdditiveAssembledReturnType <: AssembledReturnType end
 abstract type IndexedAssembledReturnType <: AssembledReturnType end
@@ -196,7 +207,7 @@ end
   state_old, state_new, e, b, props_el, U
 )
   val_el = _element_scratch(return_type, ref_fe, U)
-  for q in 1:num_cell_quadrature_points(ref_fe)
+  for q in 1:_num_quadrature_points(ref_fe)
     interps = _cell_interpolants(ref_fe, q)
     state_old_q = state_variables(state_old, q, e, b)
     state_new_q = state_variables(state_new, q, e, b)
@@ -490,11 +501,7 @@ end
 # assembled.  Matches the shape `_sparse_matrix` would produce: condensed →
 # full ND*NN; uncondensed → length(unknown_dofs).
 function _zero_sparse_matrix(asm::AbstractAssembler)
-  if _is_condensed(asm.dof)
-    n = length(asm.dof)
-  else
-    n = length(asm.dof.unknown_dofs)
-  end
+  n = _num_system_dofs(asm.dof)
   return SparseArrays.spzeros(n, n)
 end
 
@@ -505,16 +512,16 @@ function _assemble_block!(
   physics::AbstractPhysics, #ref_fe::ReferenceFE,
   t::T, dt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  conns_all, ref_fe::ReferenceFE,
-  X::AbstractField, U::Solution, U_old::Solution, 
+  conns_all, ref_fe::RefFEOrRefFEs,
+  X::FieldOrFields, U::Solution, U_old::Solution, 
   return_type::R;
   gpu_block_size = 256
 ) where {
   T        <: Number,
-  Solution <: AbstractField,
+  Solution <: FieldOrFields,
   R        <: AssembledReturnType
 }
-  conns = conns_all.data
+  conns = _connectivity_data(conns_all)
   coffset = block_offset(conns_all, b)
   foreach_element(conns_all, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
@@ -535,14 +542,14 @@ function _assemble_block!(
   physics::AbstractPhysics,
   t::T, Δt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  conns_all, ref_fe::ReferenceFE,
-  X::AbstractField, U::Solution, U_old::Solution;
+  conns_all, ref_fe::RefFEOrRefFEs,
+  X::FieldOrFields, U::Solution, U_old::Solution;
   gpu_block_size = 256
 ) where {
   T        <: Number,
-  Solution <: AbstractField
+  Solution <: FieldOrFields
 }
-  conns = conns_all.data
+  conns = _connectivity_data(conns_all)
   coffset = block_offset(conns_all, b)
   foreach_element(conns_all, b; block_size = gpu_block_size) do e
     conn = connectivity(ref_fe, conns, e, coffset)
@@ -582,9 +589,9 @@ end
 include("SparsityPatterns.jl")
 
 # types
-include("BlockMatrixAssemblers.jl")
 include("MatrixFreeAssembler.jl")
 include("SparseMatrixAssembler.jl")
+include("BlockMatrixAssemblers.jl")
 
 # methods
 include("Vector.jl")

@@ -34,7 +34,8 @@ p.field_old .= p.field
 maximum(p.field)
 ```
 
-[Tutorial 4](@ref "Tutorial 4: Transient problem") has a complete transient simulation.
+[Tutorial 4](@ref "Tutorial 4: Transient problem") has a complete transient simulation, and
+[Tutorial 8](@ref "Tutorial 8: Cahn-Hilliard equation") starts from random values.
 
 - If several conditions set the same degree of freedom, the last one in the vector wins.
 - Initial values of state variables come from [`create_initial_state`](@ref) instead.

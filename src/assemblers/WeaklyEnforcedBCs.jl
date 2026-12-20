@@ -108,10 +108,13 @@ function assemble_matrix_robin_bc!(assembler, Uu, p)
   return nothing
 end
 
-function _assemble_matrix_weakly_enforced_bc!(storage, pattern, dof, X, bcs::RobinBCs)
+# storage_block maps an element block to its block of the pattern
+function _assemble_matrix_weakly_enforced_bc!(
+  storage, pattern, dof, X, bcs::RobinBCs, storage_block::F = identity
+) where F
   _foreach_weakly_enforced_bc(bcs, function_space(dof)) do ref_fe, b, cache, _
     _assemble_block_matrix_weakly_enforced_bc!(
-      block_view(storage, pattern, b), X,
+      block_view(storage, pattern, storage_block(b)), X,
       cache.element_conns.data, ref_fe, cache.elements, cache.sides, cache.dvalsdu
     )
   end

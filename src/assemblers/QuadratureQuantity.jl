@@ -28,7 +28,7 @@ function assemble_quadrature_quantity!(
   U = p.field
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
-  conns = fspace.elem_conns
+  conns = connectivity(fspace)
   foreach_block(fspace, p) do physics, ref_fe, b
     _assemble_block!(
       block_view(storage, b),
@@ -60,7 +60,7 @@ function assemble_quadrature_quantity!(
   U = p.field
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
-  conns = fspace.elem_conns
+  conns = connectivity(fspace)
   for (b, (
     block_storage,
     block_physics, ref_fe
