@@ -427,12 +427,17 @@ end
     return _add(val_e, _element_value(type, val_q))
 end
 
-@inline _diagonal_block(val::Tuple, i::Int) = _matrix_diagonal(val[i])
-@inline _diagonal_block(val::Tuple{Tuple, Vararg{Tuple}}, i::Int) = _matrix_diagonal(val[i][i])
-@inline _matrix_diagonal(d::SVector) = d
-@inline _matrix_diagonal(K::SMatrix) = _element_value(AssembledDiagonal(), K)
-@inline function _element_value(::AssembledDiagonal, val::NTuple{N, Any}) where N
-    return ntuple(i -> _diagonal_block(val, i), Val(N))
+# Blocks have different types, so indexing them with an integer is not inferrable on GPUs.
+# Take the first diagonal block and continue without the first row and column.
+@inline _diagonal_blocks(::Tuple{}) = ()
+@inline function _diagonal_blocks(rows::Tuple{Tuple, Vararg{Tuple}})
+    return (first(first(rows)), _diagonal_blocks(map(Base.tail, Base.tail(rows)))...)
+end
+
+@inline _element_value(::AssembledDiagonal, d_el::SVector) = d_el
+@inline _element_value(type::AssembledDiagonal, val::Tuple) = map(x -> _element_value(type, x), val)
+@inline function _element_value(type::AssembledDiagonal, rows::Tuple{Tuple, Vararg{Tuple}})
+    return _element_value(type, _diagonal_blocks(rows))
 end
 
 @inline _element_matvec(K_el::Tuple, v_el::Tuple) = map(K_i -> +(map(*, K_i, v_el)...), K_el)

@@ -257,7 +257,18 @@ function test_linear_mesh()
   @test_throws ArgumentError linear_mesh(mesh_p)
 end
 
+# GPU compilers reject kernels with types that are not inferred
+function test_block_diagonal_inference()
+  sizes = (1, 2, 3)
+  K = map(m -> map(n -> SMatrix{m, n, Float64, m * n}(1:(m * n)), sizes), sizes)
+  type = FiniteElementContainers.AssembledDiagonal()
+  d = map(i -> K[i][i][diagind(K[i][i])], sizes)
+  @test @inferred(FiniteElementContainers._element_value(type, K)) == d
+  @test @inferred(FiniteElementContainers._element_value(type, d)) == d
+end
+
 @testset "Block assemblers" begin
+  test_block_diagonal_inference()
   test_linear_mesh()
   test_block_assembler_derivatives()
   test_block_assembler_condensed()
