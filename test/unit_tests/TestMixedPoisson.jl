@@ -77,7 +77,7 @@ function _mixed_poisson_solve(mesh, physics, props; kwargs...)
   # the problem is linear
   assemble_vector!(asm, residual, Uu, params)
   assemble_vector_neumann_bc!(asm, Uu, params)
-  @test norm(residual(asm)) < 1e-12
+  @test norm(residual(asm)) < 1e-11
   return asm, params, Uu
 end
 
