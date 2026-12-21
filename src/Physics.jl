@@ -223,6 +223,31 @@ Field values at a quadrature point, an `SVector` with one entry per field.
 end
 
 """
+    interpolate_field_values(physics, interps, u_el)
+
+For Hdiv fields each field is a vector. Returns an `NF × ND` `SMatrix` whose rows
+are the values of the fields.
+"""
+@inline function interpolate_field_values(
+  physics::P, interps::M, U_el::SVector{N, T}
+) where {P <: AbstractPhysics, M <: MappedHdivInterpolants, N, T}
+  U_el = reshape_element_level_field(physics, U_el)
+  return U_el * interps.N
+end
+
+"""
+    interpolate_field_divergences(physics, interps, u_el)
+
+Divergences of Hdiv fields at a quadrature point, an `SVector` with one entry per field.
+"""
+@inline function interpolate_field_divergences(
+  physics::P, interps::M, U_el::SVector{N, T}
+) where {P <: AbstractPhysics, M <: MappedHdivInterpolants, N, T}
+  U_el = reshape_element_level_field(physics, U_el)
+  return U_el * interps.divN_X
+end
+
+"""
     interpolate_field_gradients(physics, interps, u_el)
 
 Field gradients at a quadrature point, an `NF × ND` `SMatrix` whose rows are the
@@ -261,6 +286,9 @@ coordinates `x_el`. The result has the fields
 - `∇N_X`: shape function gradients with respect to `X`, one row per node
 - `JxW`: Jacobian determinant times the quadrature weight
 
+For Hdiv fields `N` has the vector valued shape functions as rows, one per dof, and
+`divN_X` with their divergences takes the place of `∇N_X`.
+
 Use the first form in quadrature point kernels and the second in in-place kernels.
 """
 @inline function map_interpolants(
@@ -269,6 +297,13 @@ Use the first form in quadrature point kernels and the second in in-place kernel
   x_el = reshape_element_level_coordinates(interps, x_el)
   interps = MappedH1OrL2Interpolants(interps, x_el)
   return interps
+end
+
+# Hdiv dofs are those of the reference element, the assemblers apply the signs of the element
+@inline function map_interpolants(
+  interps::StaticHdivInterpolants, x_el::SVector{NxD, T}
+) where {NxD, T <: Number}
+  return MappedHdivInterpolants(interps, reshape_element_level_coordinates(interps, x_el))
 end
 
 # TODO to make bcs a little clenaer

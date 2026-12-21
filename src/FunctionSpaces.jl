@@ -70,7 +70,7 @@ const MAX_BLOCKS = 16
 
 function _setup_juliac_safe_block_to_ref_fe_id(mesh::AbstractMesh)
   names = block_names(mesh)
-  el_types = map(x -> _el_name_to_juliac_safe_id[mesh.element_types[x]], names)
+  el_types = map(x -> _el_name_to_juliac_safe_id[uppercase(mesh.element_types[x])], names)
   N = length(names)
   return ntuple(i -> i <= N ? el_types[i] : -1, Val(MAX_BLOCKS))  # replace `i` with your actual block value
 end
@@ -106,7 +106,8 @@ default code path that sets up ref fes as a namedtuple
 function _setup_ref_fes(
   mesh::AbstractMesh,
   interp_type, p_degree,
-  q_type::Type{<:ReferenceFiniteElements.AbstractQuadratureType}, q_degree
+  q_type::Type{<:ReferenceFiniteElements.AbstractQuadratureType}, q_degree;
+  interps_type = nothing
 )
   names = block_names(mesh)
   ref_fes = ReferenceFE[]
@@ -114,10 +115,12 @@ function _setup_ref_fes(
     elem_name = uppercase(mesh.element_types[block_name])
     elem_type = elem_type_map[elem_name]
     # Defaults are per block: a mesh may mix element types.
-    p = p_degree === nothing ? _default_p[elem_name] : p_degree
-    q = q_degree === nothing ? _default_q[elem_name] : q_degree
     interp = _block_interp_type(elem_name, interp_type)
-    ref_fe = ReferenceFE(elem_type{interp, p}(), q_type(q))
+    default_p = interp === RaviartThomas ? 0 : _default_p[elem_name]
+    p = p_degree === nothing ? default_p : p_degree
+    q = q_degree === nothing ? _default_q[elem_name] : q_degree
+    element = elem_type{interp, p}()
+    ref_fe = interps_type === nothing ? ReferenceFE(element, q_type(q)) : ReferenceFE(element, q_type(q), interps_type)
     push!(ref_fes, ref_fe)
   end
   ref_fes = NamedTuple{tuple(Symbol.(names)...)}(tuple(ref_fes...))
@@ -141,11 +144,14 @@ $(TYPEDFIELDS)
 """
 abstract type AbstractFunctionSpace end
 
-# Need to add dof conns back in.
 """
 $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
+`elem_conns` has the nodes that define the coordinates of each element and
+`dof_conns` the entities that carry its dofs, e.g. its facets for an `HdivField`.
+They are the same for an `H1Field`. `dof_signs` is `1` or `-1` for each entry of
+`dof_conns` if the dofs have a direction, and `nothing` otherwise.
 """
 struct FunctionSpace{
   IsJuliaCSafe,
@@ -161,27 +167,27 @@ struct FunctionSpace{
   block_names::Vector{String}
   block_to_ref_fe_id::BTRE
   coords::H1Field{RT, RV, ND}
+  dof_conns::Connectivity{IT, IV}
+  dof_signs::Union{Nothing, Connectivity{IT, IV}}
   elem_colors::NodalColoring{IT, IV}
   elem_conns::Connectivity{IT, IV}
   # need to remove this mabye?
   elem_id_maps::Vector{Vector{IT}} # TODO create new type for ID map similar to connectivity
-  elem_to_facets::Union{Nothing, Connectivity{IT, IV}}
-  facet_orientation::Union{Nothing, Connectivity{IT, IV}}
   # need to remove this mabye?
   node_id_map::IV
   ref_fes::RefFEs
 
   function FunctionSpace{is_juliac_safe, FT}(
-    block_names, block_to_ref_fe_id, coords, elem_colors, elem_conns,
-    elem_id_maps, elem_to_facets, facet_orientation, node_id_map, ref_fes
+    block_names, block_to_ref_fe_id, coords, dof_conns, dof_signs,
+    elem_colors, elem_conns, elem_id_maps, node_id_map, ref_fes
   ) where {is_juliac_safe, FT}
     new{
       is_juliac_safe, FT, eltype(elem_conns.data), typeof(elem_conns.data), 
       eltype(coords), typeof(coords.data), size(coords, 1),
       typeof(block_to_ref_fe_id), typeof(ref_fes)
     }(
-      block_names, block_to_ref_fe_id, coords, elem_colors, elem_conns, elem_id_maps,
-      elem_to_facets, facet_orientation, node_id_map, ref_fes
+      block_names, block_to_ref_fe_id, coords, dof_conns, dof_signs,
+      elem_colors, elem_conns, elem_id_maps, node_id_map, ref_fes
     )
   end
 end
@@ -210,52 +216,82 @@ function FunctionSpace{is_juliac_safe}(
   elem_colors = NodalColoring(mesh)
 
   return FunctionSpace{is_juliac_safe, H1Field}(
-    mesh.element_block_names, block_to_ref_fe_id, coords, 
-    elem_colors, conns, elem_id_maps, nothing, nothing, mesh.node_id_map, ref_fes
+    mesh.element_block_names, block_to_ref_fe_id, coords, conns, nothing,
+    elem_colors, conns, elem_id_maps, mesh.node_id_map, ref_fes
   )
 end
 
+"""
+$(TYPEDSIGNATURES)
+Space of vector fields with continuous normal components and one dof per facet, the
+flux through it. Use `RaviartThomas` as `interp_type`, which supports 2D meshes.
+The geometry is linear, i.e. higher order nodes of the mesh are not used.
+"""
 function FunctionSpace{is_juliac_safe}(
   mesh::AbstractMesh, ::Type{HdivField}, interp_type,
   q_type::Type{QT} = GaussLobattoLegendre;
   p_degree::Union{Int, Nothing} = nothing,
   q_degree::Union{Int, Nothing} = nothing,
 ) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType}
+  elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
+  if interp_type === RaviartThomas && (is_juliac_safe || any(e -> ReferenceFiniteElements.dimension(e) != 2, elements))
+    throw(ArgumentError("RaviartThomas is only supported on 2D meshes and is not juliac-safe"))
+  end
   ref_fes = _setup_ref_fes(mesh, interp_type, p_degree, q_type, q_degree, Val{is_juliac_safe}())
   coords = mesh.nodal_coords
-  conns = Connectivity([val for val in values(mesh.element_conns)])
-  elem_id_maps = [val for val in values(mesh.element_id_maps)]
+  # vertices come first in every element type
+  conns = Connectivity(map(block_conns(mesh), elements) do conn, element
+    conn[1:ReferenceFiniteElements.num_vertices_per_cell(element), :]
+  end)
+  elem_id_maps = block_id_maps(mesh)
   block_to_ref_fe_id = _setup_block_to_ref_fe_id(mesh, Val{is_juliac_safe}())
+  # elements that share a facet also share its nodes
   elem_colors = NodalColoring(mesh)
 
-  # TODO only will work for likely linear elements right now
-  topology = MeshTopology(mesh)
-  elem_to_facets = Connectivity([val for val in values(topology.elem_to_facets)])
-  facet_orientation = Connectivity([val for val in values(topology.facet_orientation)])
+  # TODO one dof per facet, i.e. only the lowest order space
+  facets = MeshTopology(mesh).facets
 
   return FunctionSpace{is_juliac_safe, HdivField}(
-    block_names(mesh), block_to_ref_fe_id, coords, 
-    elem_colors, conns, elem_id_maps, elem_to_facets, facet_orientation, mesh.node_id_map, ref_fes
+    block_names(mesh), block_to_ref_fe_id, coords,
+    Connectivity(facets.elem_to_entities), Connectivity(facets.orientations),
+    elem_colors, conns, elem_id_maps, mesh.node_id_map, ref_fes
   )
 end
 
-# TODO gonna have to fix this based on updates
+"""
+$(TYPEDSIGNATURES)
+Space of discontinuous functions, e.g. the pressure of a mixed formulation. The dofs
+are those of `interp_type` of degree `p_degree`, which can be `0`, and are numbered
+element by element, so elements share none. The geometry is linear, i.e. only the
+vertices of the mesh are used.
+"""
 function FunctionSpace{is_juliac_safe}(
   mesh::AbstractMesh, ::Type{L2Field}, interp_type,
   q_type::Type{QT} = GaussLobattoLegendre;
-  p_degree = nothing,
-  q_degree = nothing
+  p_degree::Union{Int, Nothing} = nothing,
+  q_degree::Union{Int, Nothing} = nothing
 ) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType}
-  ref_fes = _setup_ref_fes(mesh, interp_type, p_degree, q_type, q_degree, Val{is_juliac_safe}())
-  conns = Connectivity(block_conns(mesh))
-  coords = mesh.nodal_coords
+  is_juliac_safe && throw(ArgumentError("L2 spaces are not juliac-safe"))
+  ref_fes = _setup_ref_fes(
+    mesh, interp_type, p_degree, q_type, q_degree; interps_type = StaticL2Interpolants
+  )
+  elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
+  conns = Connectivity(map(block_conns(mesh), elements) do conn, element
+    conn[1:ReferenceFiniteElements.num_vertices_per_cell(element), :]
+  end)
+  dof_conns = similar.(block_conns(mesh), Int.(map(num_cell_dofs, values(ref_fes))), size.(block_conns(mesh), 2))
+  offset = 0
+  for dofs in dof_conns
+    dofs .= reshape(offset .+ eachindex(dofs), size(dofs))
+    offset += length(dofs)
+  end
   elem_id_maps = block_id_maps(mesh)
-  block_to_ref_fe_id = _setup_block_to_ref_fe_id(mesh, Val{is_juliac_safe}())
+  block_to_ref_fe_id = _setup_block_to_ref_fe_id(mesh)
   elem_colors = NodalColoring(mesh)
 
-  return FunctionSpace{is_juliac_safe, L2Field}(
-    block_names(mesh), block_to_ref_fe_id, coords,
-    elem_colors, conns, elem_id_maps, nothing, nothing, mesh.node_id_map, ref_fes
+  return FunctionSpace{false, L2Field}(
+    block_names(mesh), block_to_ref_fe_id, mesh.nodal_coords, Connectivity(dof_conns), nothing,
+    elem_colors, conns, elem_id_maps, mesh.node_id_map, ref_fes
   )
 end
 
@@ -382,16 +418,33 @@ function _centroid(coords::H1Field{RT, RV, ND}) where {RT, RV, ND}
   return SVector{ND, RT}(Array(total)) / size(coords, 2)
 end
 
+"""
+$(TYPEDSIGNATURES)
+Entities that carry the dofs of each element, e.g. nodes for an `H1Field` and
+facets for an `HdivField`. See [`coordinate_connectivity`](@ref) for the nodes.
+"""
 function connectivity(fspace::FunctionSpace)
-  return fspace.elem_conns
+  return fspace.dof_conns
 end
 
 function connectivity(fspace::FunctionSpace, b::Int)
-  return connectivity(fspace.elem_conns, b)
+  return connectivity(fspace.dof_conns, b)
 end
 
 function connectivity(fspace::FunctionSpace, e::Int, b::Int)
-  return connectivity(fspace.elem_conns, e, b)
+  return connectivity(fspace.dof_conns, e, b)
+end
+
+"""
+$(TYPEDSIGNATURES)
+Nodes that define the coordinates of each element.
+"""
+function coordinate_connectivity(fspace::FunctionSpace)
+  return fspace.elem_conns
+end
+
+function coordinate_connectivity(fspace::FunctionSpace, b::Int)
+  return connectivity(fspace.elem_conns, b)
 end
 
 function coordinates(fspace::FunctionSpace)
@@ -427,21 +480,37 @@ end
 function num_entities(fspace::FunctionSpace)
   if _field_type(fspace) == H1Field
     return size(fspace.coords, 2)
-  elseif _field_type(fspace) == L2Field
-    return mapreduce(
-      x -> block_quadrature_size(fspace, x)[1] * block_quadrature_size(fspace, x)[2],
-      prod, 1:num_blocks(fspace)
-    )
+  elseif _field_type(fspace) == HdivField || _field_type(fspace) == L2Field
+    # numbered contiguously
+    return Int(maximum(fspace.dof_conns.data; init = 0))
+  else
+    throw(ArgumentError("num_entities does not support this field type"))
   end
 end
 
-function num_entities_per_element(fspace::FunctionSpace, b::Int)
-  return num_entities_per_element(fspace.elem_conns, b)
-  if _field_type(fspace) == L2Field
-    return block_quadrature_size(fspace, b)[1]
-  else
-    return num_entities_per_element(fspace.elem_conns, b)
+# for code that assumes that the dofs are on the nodes
+function _check_nodal_dofs(fspace::FunctionSpace, what::String)
+  if _field_type(fspace) == HdivField || _field_type(fspace) == HcurlField || _field_type(fspace) == L2Field
+    throw(ArgumentError(what * " not yet supported for Hdiv, Hcurl and L2 fields"))
   end
+  return nothing
+end
+
+# for the element loops
+function _check_assembly_supported(fspace::FunctionSpace)
+  if _field_type(fspace) == HcurlField
+    throw(ArgumentError("Assembly is not yet supported for Hcurl fields"))
+  elseif _field_type(fspace) == HdivField && !all(_is_raviart_thomas, values(fspace.ref_fes))
+    throw(ArgumentError("Assembly for Hdiv fields requires a function space with RaviartThomas elements"))
+  end
+  return nothing
+end
+
+_is_raviart_thomas(ref_fe) =
+  ReferenceFiniteElements.polynomial_type(ReferenceFiniteElements.element(ref_fe)) === RaviartThomas
+
+function num_entities_per_element(fspace::FunctionSpace, b::Int)
+  return num_entities_per_element(fspace.dof_conns, b)
 end
 
 """

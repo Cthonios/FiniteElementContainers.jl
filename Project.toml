@@ -1,6 +1,6 @@
 name = "FiniteElementContainers"
 uuid = "d08262e4-672f-4e7f-a976-f2cea5767631"
-version = "0.18.0"
+version = "0.19.0"
 authors = ["Craig M. Hamel <cmhamel32@gmail.com> and contributors"]
 
 [workspace]
@@ -65,7 +65,7 @@ PartitionedArrays = "0.5"
 PrecompileTools = "1"
 Preferences = "1"
 ReactantCore = "0.1"
-ReferenceFiniteElements = "0.14.7 - 0.14"
+ReferenceFiniteElements = "0.16"
 SparseArrays = "1"
 SparseMatricesCSR = "0.6"
 StaticArrays = "1"

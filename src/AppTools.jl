@@ -621,7 +621,8 @@ function read_exodus_mesh(mesh_settings::MeshSettings, ::Val{D}) where D
         n_id_map,
         nset_names, nset_nodes,
         sset_names, sset_elems, sset_nodes, 
-        sset_sides, sset_side_nodes
+        sset_sides, sset_side_nodes,
+        Dict{String, Vector{Int}}()
     )
     return mesh
 end

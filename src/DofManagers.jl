@@ -144,8 +144,13 @@ function create_field(dof::DofManager, float_type::Type{RT} = Float64) where RT 
     elseif _field_type(fspace) == HdivField
         field = HdivField{RT, typeof(data), num_fields(var)}(data)
     elseif _field_type(fspace) == L2Field
-        field = L2Field{RT, typeof(data), num_fields(var)}(undef, block_quadrature_sizes(fspace))
-        fill!(field, zero(RT))
+        # the dofs are numbered element by element
+        NF = num_fields(var)
+        nepes = [num_entities_per_element(fspace, b) for b in 1:num_blocks(fspace)]
+        nelems = [num_elements(fspace, b) for b in 1:num_blocks(fspace)]
+        offsets = cumsum([1; NF .* nepes .* nelems])[1:end - 1]
+        layout = BlockLayout(num_blocks(fspace), nepes, nelems, offsets)
+        field = L2Field{Int, RT, Vector{Int}, typeof(data), NF}(data, layout)
     end
     return field
 end
@@ -207,8 +212,9 @@ function extract_field_unknowns!(
     U::AbstractField
 ) where V <: AbstractVector{<:Number}
     unknown_dofs = dof.unknown_dofs
+    U_k = _kernel_field(U)
     fec_foreach(Uu) do n
-        Uu[n] = U[unknown_dofs[n]]
+        Uu[n] = U_k[unknown_dofs[n]]
     end
     return nothing
 end
@@ -360,7 +366,7 @@ function _update_field_unknowns!(
     else
         kernel! = _update_field_unknowns_kernel_2!(backend)
     end
-    kernel!(U, dof.unknown_dofs, Uu, ndrange = length(dof.unknown_dofs))
+    kernel!(_kernel_field(U), dof.unknown_dofs, Uu, ndrange = length(dof.unknown_dofs))
     return nothing
 end
   

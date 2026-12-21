@@ -10,35 +10,64 @@ A quadrature point contribution ```R_q``` is added into the global vector
 with ```R_el += R_q``` (or ```R_el -= R_q```), either an ```SVector``` in the
 element local dof ordering or an ```NF × NNPE``` static matrix, e.g.
 ```∇u_q * ∇N_X'```, whose column major order is that same ordering.
+
+With the ```signs``` of the dofs of the element, ```R_el[i]``` is ```signs[i]``` times
+the global entry, so the kernels work with the dofs of the reference element.
 """
-struct ElementVector{T, S <: AbstractVector{T}, NDOF} <: AbstractVector{T}
+struct ElementVector{T, S <: AbstractVector{T}, NDOF, G} <: AbstractVector{T}
   storage::S
   dofs::SVector{NDOF, Int}
+  signs::G
+
+  function ElementVector{T, S, NDOF, G}(storage, dofs, signs) where {T, S <: AbstractVector{T}, NDOF, G}
+    return new{T, S, NDOF, G}(storage, dofs, signs)
+  end
+end
+
+@inline function ElementVector(storage::AbstractVector{T}, dofs::SVector{NDOF, Int}, signs = nothing) where {T, NDOF}
+  entry_signs = _entry_signs(signs, Val(NDOF))
+  return ElementVector{T, typeof(storage), NDOF, typeof(entry_signs)}(storage, dofs, entry_signs)
 end
 
 """
 $(TYPEDSIGNATURES)
 Element level vector over ```field``` for the element with nodes ```conn```.
 """
-@inline function ElementVector(
-  field::AbstractContinuousField{T, D, NF}, conn::SVector{NNPE, Int}
-) where {T, D, NF, NNPE}
+@inline ElementVector(field::AbstractField, conn::SVector{NNPE, Int}, signs = nothing) where NNPE =
+  _field_element_vector(field, conn, signs)
+# a field with one dimension is also a vector of values
+@inline ElementVector(field::AbstractField{T, 1}, conn::SVector{NNPE, Int}, signs = nothing) where {T, NNPE} =
+  _field_element_vector(field, conn, signs)
+
+@inline _data_offset(::AbstractField) = 0
+@inline _data_offset(field::L2FieldView) = field.offset
+
+@inline function _field_element_vector(field::AbstractField, conn::SVector{NNPE, Int}, signs) where NNPE
+  NF = num_fields(field)
   NDOF = NNPE * NF
   dofs = ntuple(i -> NF * (conn[(i - 1) ÷ NF + 1] - 1) + (i - 1) % NF + 1, Val(NDOF))
-  return ElementVector(get_data(field), SVector{NDOF, Int}(dofs))
+  return ElementVector(get_data(field), SVector{NDOF, Int}(dofs) .- _data_offset(field), signs)
 end
+
+# the sign of each entry, from the signs of the dofs of an element
+@inline _entry_signs(::Nothing, ::Val{L}) where L = nothing
+@inline _entry_signs(signs::SVector, ::Val{L}) where L = _signed(ones(SVector{L, Int}), signs)
+
+@inline _sign_entry(::Nothing, i::Int, v) = v
+@inline _sign_entry(signs::SVector, i::Int, v) = signs[i] * v
 
 Base.IndexStyle(::Type{<:ElementVector}) = IndexLinear()
 Base.size(::ElementVector{T, S, NDOF}) where {T, S, NDOF} = (NDOF,)
 
+# a sign is its own inverse
 @inline function Base.getindex(R_el::ElementVector, i::Int)
   @boundscheck checkbounds(R_el, i)
-  return R_el.storage[R_el.dofs[i]]
+  return _sign_entry(R_el.signs, i, R_el.storage[R_el.dofs[i]])
 end
 
 @inline function Base.setindex!(R_el::ElementVector, v, i::Int)
   @boundscheck checkbounds(R_el, i)
-  R_el.storage[R_el.dofs[i]] = v
+  R_el.storage[R_el.dofs[i]] = _sign_entry(R_el.signs, i, v)
   return R_el
 end
 
@@ -94,10 +123,15 @@ fields of a block assembler.
 
 A quadrature point contribution ```K_q::SMatrix``` is added into the sparse
 matrix values with ```K_el += K_q``` (or ```K_el -= K_q```).
+
+With the signs of the dofs of its rows and columns, ```K_el[i, j]``` is
+```row_signs[i] * col_signs[j]``` times the stored value.
 """
-struct ElementMatrix{T, S <: AbstractVector{T}, NROW, NCOL} <: AbstractMatrix{T}
+struct ElementMatrix{T, S <: AbstractVector{T}, NROW, NCOL, GR, GC} <: AbstractMatrix{T}
   storage::S
   offset::Int
+  row_signs::GR
+  col_signs::GC
 end
 
 """
@@ -110,33 +144,39 @@ element ```e``` of that block.
 end
 
 @inline function ElementMatrix(
-  storage::S, ::Val{NROW}, ::Val{NCOL}, e::Int
+  storage::S, ::Val{NROW}, ::Val{NCOL}, e::Int, row_signs = nothing, col_signs = nothing
 ) where {T, S <: AbstractVector{T}, NROW, NCOL}
-  return ElementMatrix{T, S, NROW, NCOL}(storage, (e - 1) * NROW * NCOL)
+  r, c = _entry_signs(row_signs, Val(NROW)), _entry_signs(col_signs, Val(NCOL))
+  return ElementMatrix{T, S, NROW, NCOL, typeof(r), typeof(c)}(storage, (e - 1) * NROW * NCOL, r, c)
 end
+
+@inline function _sign_entry(K_el::ElementMatrix{T, S, NROW}, i::Int, v) where {T, S, NROW}
+  return _sign_entry(K_el, (i - 1) % NROW + 1, (i - 1) ÷ NROW + 1, v)
+end
+@inline _sign_entry(K_el::ElementMatrix, i::Int, j::Int, v) = _sign_entry(K_el.col_signs, j, _sign_entry(K_el.row_signs, i, v))
 
 Base.IndexStyle(::Type{<:ElementMatrix}) = IndexLinear()
 Base.size(::ElementMatrix{T, S, NROW, NCOL}) where {T, S, NROW, NCOL} = (NROW, NCOL)
 
 @inline function Base.getindex(K_el::ElementMatrix, i::Int)
   @boundscheck checkbounds(K_el, i)
-  return K_el.storage[K_el.offset + i]
+  return _sign_entry(K_el, i, K_el.storage[K_el.offset + i])
 end
 
 @inline function Base.getindex(K_el::ElementMatrix{T, S, NROW}, i::Int, j::Int) where {T, S, NROW}
   @boundscheck checkbounds(K_el, i, j)
-  return K_el.storage[K_el.offset + i + NROW * (j - 1)]
+  return _sign_entry(K_el, i, j, K_el.storage[K_el.offset + i + NROW * (j - 1)])
 end
 
 @inline function Base.setindex!(K_el::ElementMatrix, v, i::Int)
   @boundscheck checkbounds(K_el, i)
-  K_el.storage[K_el.offset + i] = v
+  K_el.storage[K_el.offset + i] = _sign_entry(K_el, i, v)
   return K_el
 end
 
 @inline function Base.setindex!(K_el::ElementMatrix{T, S, NROW}, v, i::Int, j::Int) where {T, S, NROW}
   @boundscheck checkbounds(K_el, i, j)
-  K_el.storage[K_el.offset + i + NROW * (j - 1)] = v
+  K_el.storage[K_el.offset + i + NROW * (j - 1)] = _sign_entry(K_el, i, j, v)
   return K_el
 end
 

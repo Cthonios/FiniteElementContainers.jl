@@ -56,6 +56,7 @@ export update_field_dirichlet_bcs!
 # Connectivities
 export Connectivity
 export connectivity
+export coordinate_connectivity
 
 # DofManager
 export DofManager
@@ -139,6 +140,7 @@ export create_parameters
 export AbstractPhysics
 export create_initial_state
 export create_properties
+export interpolate_field_divergences
 export interpolate_field_gradients
 export interpolate_field_values
 export interpolate_field_values_and_gradients
@@ -185,6 +187,8 @@ export current_time
 export Lagrange
 export MappedH1OrL2Interpolants
 export MappedH1OrL2SurfaceInterpolants
+export MappedHdivInterpolants
+export RaviartThomas
 
 # dependencies
 import KernelAbstractions as KA

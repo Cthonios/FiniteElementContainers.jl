@@ -393,7 +393,8 @@ end
 """
 $(TYPEDEF)
 $(TYPEDFIELDS)
-Field with values at the quadrature points of each element block.
+Field with values at the quadrature points or the dofs of each element of each block,
+e.g. the dofs of a function space of `L2Field`s. Block `b` holds `NF × nepe × ne` values.
 """
 struct L2Field{
     I  <: Integer,
@@ -456,6 +457,42 @@ end
 function num_fields(::L2Field{I, T, IV, TV, NF}, b::Int) where {I, T, IV, TV, NF}
     return NF
 end
+
+num_fields(::L2Field{I, T, IV, TV, NF}) where {I, T, IV, TV, NF} = NF
+
+"""
+$(TYPEDEF)
+The values of an `L2Field` that a kernel needs, e.g. `block_view(field, b)` for the element
+loop of block `b`. Kernels index it with the ids of the whole field, `offset` is the number
+of values in front of it.
+"""
+struct L2FieldView{T, D <: AbstractArray{T, 1}, NF} <: AbstractField{T, 1, D}
+    data::D
+    offset::Int
+end
+
+function L2FieldView(field::L2Field{I, T, IV, TV, NF}) where {I, T, IV, TV, NF}
+    return L2FieldView{T, TV, NF}(get_data(field), 0)
+end
+
+function L2FieldView(field::L2Field{I, T, IV, TV, NF}, b::Int) where {I, T, IV, TV, NF}
+    data = vec(block_view(field, b))
+    return L2FieldView{T, typeof(data), NF}(data, block_offset(field, b) - 1)
+end
+
+Base.size(field::L2FieldView) = size(field.data)
+Base.getindex(field::L2FieldView, n::Int) = field.data[n - field.offset]
+function Base.setindex!(field::L2FieldView{T}, v::T, n::Int) where T
+    field.data[n - field.offset] = v
+    return nothing
+end
+num_fields(::L2FieldView{T, D, NF}) where {T, D, NF} = NF
+
+# kernels get L2 fields as views, of block b for the element loops
+@inline _kernel_field(field) = field
+@inline _kernel_field(field::L2Field) = L2FieldView(field)
+@inline _kernel_field(field, b::Int) = field
+@inline _kernel_field(field::L2Field, b::Int) = L2FieldView(field, b)
 
 ######################################################################################################
 # PropertyField
@@ -701,6 +738,9 @@ One field per block row of a mixed problem, e.g. displacement and pressure. `fie
 struct BlockField{F <: Tuple{AbstractField, Vararg{AbstractField}}}
     fields::F
 end
+
+@inline _kernel_field(field::Tuple, b::Int) = map(f -> _kernel_field(f, b), field)
+@inline _kernel_field(field::BlockField, b::Int) = BlockField(_kernel_field(field.fields, b))
 
 Base.eltype(field::BlockField) = eltype(first(field.fields))
 Base.getindex(field::BlockField, i::Int) = field.fields[i]

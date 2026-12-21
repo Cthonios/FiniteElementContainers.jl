@@ -81,6 +81,7 @@ function BCBookKeeping(
   nset_name::SetName = nothing,
   sideset_name::SetName = nothing
 )
+  _check_nodal_dofs(function_space(dof), "This type of BC is")
   if block_name === nothing && nset_name === nothing && sideset_name === nothing
     _entity_not_provided_error(
       "block_name, nset_name, or sideset_name required" *
@@ -106,8 +107,7 @@ function BCBookKeeping(
     # not be the case for say Hdiv or Hcurl fields...
     # TODO eventually set the blocks, could be useful maybe?
     blocks = Vector{Int64}(undef, 0)
-    conns = mesh.element_conns[block_name]
-    nodes = sort(unique(conns))
+    nodes = _block_nodes(mesh, block_name)
     dofs = all_dofs[dof_index, nodes]
     elements = mesh.element_id_maps[block_name]
     # below 2 don't make sense for other mesh entity types
@@ -255,6 +255,8 @@ end
 function _foreach_weakly_enforced_bc(f, bcs::AbstractBCs, fspace)
   return _foreach_block_entry(f, fspace, bcs.block_ids, bcs.bc_caches, bcs.bc_funcs)
 end
+
+include("FacetValues.jl")
 
 include("DirichletBC.jl")
 include("NeumannBC.jl")

@@ -6,6 +6,8 @@ $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
 User facing API to define a ```InitialCondition```.
+
+`func(x)` is the value of the field, which is an `SVector` for an `HdivField`.
 """
 struct InitialCondition{F} <: AbstractInitialCondition{F}
     func::F
@@ -60,28 +62,39 @@ struct InitialConditionContainer{
     # to "do the right thing" depending upon the field type
     # this is set up
     function InitialConditionContainer(mesh, dof, ic::InitialCondition)
-        # bk = BCBookKeeping(mesh, dof, ic.var_name; block_name = ic.block_name)
-        dof_index = _dof_index_from_var_name(dof, ic.var_name)
-        all_dofs = reshape(1:length(dof), size(dof))
-        if ic.block_name !== nothing
-            conns = mesh.element_conns[ic.block_name]
-            nodes = sort(unique(conns))
-        elseif ic.nset_name !== nothing
-            nodes = mesh.nodeset_nodes[ic.nset_name]
-        elseif ic.sset_name !== nothing
-            nodes = mesh.sideset_nodes[ic.sset_name]
+        if _field_type(function_space(dof)) == H1Field || _field_type(function_space(dof)) == L2Field
+            _check_nodal_dofs(function_space(dof), "Initial conditions are")
+            # bk = BCBookKeeping(mesh, dof, ic.var_name; block_name = ic.block_name)
+            dof_index = _dof_index_from_var_name(dof, ic.var_name)
+            all_dofs = reshape(1:length(dof), size(dof))
+            if ic.block_name !== nothing
+                nodes = _block_nodes(mesh, ic.block_name)
+            elseif ic.nset_name !== nothing
+                nodes = mesh.nodeset_nodes[ic.nset_name]
+            elseif ic.sset_name !== nothing
+                nodes = mesh.sideset_nodes[ic.sset_name]
+            end
+
+            # gather dofs associated with nodes
+            dofs = all_dofs[dof_index, nodes]
+
+            # sort nodes and dofs for dirichlet bc
+            dof_perm = _unique_sort_perm(dofs)
+            dofs = dofs[dof_perm]
+            nodes = nodes[dof_perm]
+
+            vals = zeros(length(dofs))
+            new{typeof(dofs), typeof(vals)}(dofs, nodes, vals)
+        elseif _field_type(function_space(dof)) == HdivField
+            # return _hdiv_ic_container(mesh, dof, ic)
+            facets, nodes = _facets_and_nodes(
+                mesh, function_space(dof); block_name = ic.block_name, sset_name = ic.sset_name
+            )
+            dofs = LinearIndices(size(dof))[_dof_index_from_var_name(dof, ic.var_name), facets]
+            return InitialConditionContainer(dofs, nodes, zeros(length(dofs)))
+        else
+            @assert false "Unsupported field type."
         end
-
-        # gather dofs associated with nodes
-        dofs = all_dofs[dof_index, nodes]
-
-        # sort nodes and dofs for dirichlet bc
-        dof_perm = _unique_sort_perm(dofs)
-        dofs = dofs[dof_perm]
-        nodes = nodes[dof_perm]
-
-        vals = zeros(length(dofs))
-        new{typeof(dofs), typeof(vals)}(dofs, nodes, vals)
     end
 
     # Field-wise constructor, mirroring DirichletBCContainer.  Declaring the
@@ -106,15 +119,19 @@ end
 KA.get_backend(ic::InitialConditionContainer) = KA.get_backend(ic.dofs)
 
 function _update_field_ics!(U, ic::InitialConditionContainer)
+    U_k = _kernel_field(U)
     fec_foreach(ic.dofs) do n
         dof = ic.dofs[n]
         val = ic.vals[n]
-        U[dof] = val
+        U_k[dof] = val
     end
     return nothing
 end
 
 function _update_ic_values!(ic::InitialConditionContainer, func, X)
+    if length(ic.locations) != length(ic.dofs)
+        return _update_facet_fluxes!(ic.vals, ic.locations, func, X)
+    end
     fec_foreach(ic.locations) do n
         ND = num_fields(X)
         loc = ic.locations[n]

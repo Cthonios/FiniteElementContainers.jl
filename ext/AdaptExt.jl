@@ -109,10 +109,11 @@ end
 function Adapt.adapt_structure(to, bc::FEC.DirichletBCContainer)
   dofs = adapt(to, bc.dofs)
   nodes = adapt(to, bc.nodes)
+  signs = adapt(to, bc.signs)
   vals = adapt(to, bc.vals)
   vals_dot = adapt(to, bc.vals_dot)
   vals_dot_dot = adapt(to, bc.vals_dot_dot)
-  return FEC.DirichletBCContainer(dofs, nodes, vals, vals_dot, vals_dot_dot)
+  return FEC.DirichletBCContainer(dofs, nodes, signs, vals, vals_dot, vals_dot_dot)
 end
 
 function Adapt.adapt_structure(to, bcs::FEC.DirichletBCs{BCF, IV, RV}) where {BCF, IV, RV}
@@ -126,7 +127,7 @@ function Adapt.adapt_structure(to, bcs::FEC.DirichletBCs{BCF, IV, RV}) where {BC
     temp_int = adapt(to, zeros(Int, 0))
     temp_floats = adapt(to, zeros(Float64, 0))
     bc_cache = FEC.DirichletBCContainer(
-      temp_int, copy(temp_int),
+      temp_int, copy(temp_int), copy(temp_int),
       temp_floats, copy(temp_floats), copy(temp_floats)
     )
   end
@@ -355,6 +356,11 @@ function Adapt.adapt_structure(to, field::FEC.L2Field{I, T, IV, TV, NF}) where {
     return FEC.L2Field{I, T, IV, typeof(data), NF}(data, field.layout)
 end
 
+function Adapt.adapt_structure(to, field::FEC.L2FieldView{T, D, NF}) where {T, D, NF}
+    data = adapt(to, field.data)
+    return FEC.L2FieldView{T, typeof(data), NF}(data, field.offset)
+end
+
 function Adapt.adapt_structure(to, field::FEC.BlockField)
     return FEC.BlockField(map(x -> adapt(to, x), field.fields))
 end
@@ -410,11 +416,11 @@ function Adapt.adapt_structure(to, fspace::FEC.FunctionSpace)
   return FEC.FunctionSpace{FEC._is_juliac_safe(fspace), FEC._field_type(fspace)}(
     fspace.block_names, fspace.block_to_ref_fe_id,
     adapt(to, fspace.coords),
+    adapt(to, fspace.dof_conns),
+    adapt(to, fspace.dof_signs),
     adapt(to, fspace.elem_colors),
     adapt(to, fspace.elem_conns), 
     map(x -> adapt(to, x), fspace.elem_id_maps),
-    adapt(to, fspace.elem_to_facets),
-    adapt(to, fspace.facet_orientation),
     adapt(to, fspace.node_id_map),
     map(x -> adapt(to, x), fspace.ref_fes)
   )

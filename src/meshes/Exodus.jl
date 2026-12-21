@@ -30,8 +30,10 @@ function element_blocks(mesh::FileMesh{<:ExodusDatabase, ExodusMesh})
   blocks = read_sets(mesh.mesh_obj, Exodus.Block)
   block_ids = convert(Vector{Int}, map(x -> x.id, blocks))
   conns = map(x -> convert(Matrix{Int}, x.conn), blocks)
-  # el_id_maps = element_block_id_map.((mesh,), block_ids)
-  el_id_maps = map(x -> convert(Vector{Int}, Exodus.read_block_id_map(mesh.mesh_obj, x)), block_ids)
+  # exodus cannot read the ids of single blocks if one of them has no elements
+  el_ids = element_ids(mesh)
+  ends = cumsum(size.(conns, 2))
+  el_id_maps = map((conn, n) -> el_ids[(n - size(conn, 2) + 1):n], conns, ends)
   names = Exodus.read_names(mesh.mesh_obj, Exodus.Block)
   types = map(x -> x.elem_type, blocks)
 
@@ -195,6 +197,9 @@ function PostProcessor(
   quadrature_var_names = String[]
 
   for var in vars
+    if var.fspace isa FunctionSpace && _field_type(var.fspace) != H1Field
+      throw(ArgumentError("Output of $(_field_type(var.fspace)) fields is not supported yet"))
+    end
     if isa(var.fspace.coords, H1Field)
       append!(nodal_var_names, names(var))
     elseif isa(var.fspace.coords, L2Field)

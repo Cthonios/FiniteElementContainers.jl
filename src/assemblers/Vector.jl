@@ -36,7 +36,6 @@ function assemble_vector!(
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
   return_type = AssembledVector()
-  conns = connectivity(fspace)
   backend = KA.get_backend(storage)
   for color in 1:num_colors(fspace)
     foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
@@ -50,7 +49,7 @@ function assemble_vector!(
           physics,
           t, Δt,
           p.properties, p.state_old, p.state_new,
-          block_elem_ids, conns, ref_fe, X, U, U_old;
+          block_elem_ids, fspace, ref_fe, X, U, U_old;
           gpu_block_size = ASSEMBLE_VECTOR_GPU_BLOCK_SIZE
         )
       else
@@ -61,7 +60,7 @@ function assemble_vector!(
           physics,
           t, Δt,
           p.properties, p.state_old, p.state_new,
-          block_elem_ids, conns, ref_fe, X, U, U_old,
+          block_elem_ids, fspace, ref_fe, X, U, U_old,
           return_type;
           gpu_block_size = ASSEMBLE_VECTOR_GPU_BLOCK_SIZE
         )
@@ -87,7 +86,7 @@ function _assemble_vector_block!(
   physics::AbstractPhysics,
   t::T, dt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  block_elem_ids, conns_all, ref_fe::RefFEOrRefFEs,
+  block_elem_ids, fspace, ref_fe::RefFEOrRefFEs,
   X::FieldOrFields, U::Solution, U_old::Solution, 
   return_type::R;
   gpu_block_size = 256
@@ -96,17 +95,17 @@ function _assemble_vector_block!(
   Solution <: FieldOrFields,
   R        <: AssembledReturnType
 }
-  conns = _connectivity_data(conns_all)
-  coffset = block_offset(conns_all, b)
+  dofs, nodes, signs = _element_connectivities(fspace, b)
+  field_b, U_b, U_old_b = _kernel_field(field, b), _kernel_field(U, b), _kernel_field(U_old, b)
   foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
-    conn = connectivity(ref_fe, conns, e, coffset)
-    x_el, u_el, u_el_old = element_level_fields(ref_fe, conn, X, U, U_old)
+    dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
+    x_el, u_el, u_el_old = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U_b, U_old_b)
     props_el = properties(props, e, b)
     val_el = _element_quantity(
-      assembly_granularity(physics), return_type, field, func, physics, ref_fe,
-      x_el, t, dt, u_el, u_el_old, state_old, state_new, e, b, props_el, U
+      assembly_granularity(physics), return_type, field_b, func, physics, ref_fe,
+      x_el, t, dt, u_el, u_el_old, state_old, state_new, e, b, props_el, U_b
     )
-    _assemble_element!(field, val_el, conn, e)
+    _assemble_element!(field_b, _signed_value(return_type, val_el, signs_e), dofs_e, e)
   end
 end
 
@@ -117,21 +116,21 @@ function _assemble_vector_block!(
   physics::AbstractPhysics,
   t::T, Δt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  block_elem_ids, conns_all, ref_fe::RefFEOrRefFEs,
+  block_elem_ids, fspace, ref_fe::RefFEOrRefFEs,
   X::FieldOrFields, U::Solution, U_old::Solution;
-  gpu_block_size = 256
+  gpu_block_size = 256, storage_type = AssembledVector()
 ) where {
   T        <: Number,
   Solution <: FieldOrFields
 }
-  conns = _connectivity_data(conns_all)
-  coffset = block_offset(conns_all, b)
+  dofs, nodes, signs = _element_connectivities(fspace, b)
+  field_b, U_b, U_old_b = _kernel_field(field, b), _kernel_field(U, b), _kernel_field(U_old, b)
   foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
-    conn = connectivity(ref_fe, conns, e, coffset)
-    x_el, u_el, u_el_old = element_level_fields(ref_fe, conn, X, U, U_old)
+    dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
+    x_el, u_el, u_el_old = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U_b, U_old_b)
     props_el = properties(props, e, b)
     states = ElementState(state_old, state_new, e, b)
-    R_el = _element_storage(AssembledVector(), field, ref_fe, U, conn, e)
+    R_el = _element_storage(storage_type, field_b, ref_fe, U_b, dofs_e, signs_e, e)
     func!(R_el, physics, ref_fe, x_el, t, Δt, props_el, states, u_el, u_el_old)
   end
 end

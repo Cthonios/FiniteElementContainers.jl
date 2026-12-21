@@ -98,6 +98,7 @@ struct RobinBCs{
 end
 
 function RobinBCs(mesh, dof::DofManager, robin_bcs::Vector{RobinBC})
+  isempty(robin_bcs) || _check_nodal_dofs(function_space(dof), "Robin BCs are")
   if length(robin_bcs) == 0
     ND = size(dof, 1)
     bc_caches = RobinBCContainer{Int, Vector{Int}, Matrix{SVector{ND, Float64}}, Matrix{SMatrix{ND, ND, Float64, ND * ND}}}[]

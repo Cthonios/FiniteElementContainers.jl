@@ -108,6 +108,7 @@ struct Sources{
     end
 
     fspace = function_space(dof)
+    _check_nodal_dofs(fspace, "Sources are")
     ND = length(dof.var)
     source_block_ids = Int[]
     source_block_names = String[]

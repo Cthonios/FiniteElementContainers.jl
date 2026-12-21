@@ -75,6 +75,9 @@ Per-block element connectivities in canonical block order. See [`block_names`](@
 """
 block_conns(mesh::AbstractMesh) = [mesh.element_conns[name] for name in block_names(mesh)]
 
+# sorted nodes of a block
+_block_nodes(mesh::AbstractMesh, name::String) = sort!(unique(mesh.element_conns[name]))
+
 """
 $(TYPEDSIGNATURES)
 Per-block element ID maps in canonical block order. See [`block_names`](@ref).

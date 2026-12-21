@@ -83,16 +83,18 @@ function _adjust_matrix_action_entries_for_constraints!(
 )
     @assert length(Av) == length(constraint_storage)
     @assert length(v) == length(constraint_storage)   
+    Av_k = _kernel_field(Av)
     fec_foreach(constraint_storage) do n
-        @inbounds Av[n] = (1. - constraint_storage[n]) * Av[n] + constraint_storage[n] * v[n]
+        @inbounds Av_k[n] = (1. - constraint_storage[n]) * Av_k[n] + constraint_storage[n] * v[n]
     end
     return nothing
 end
 
 function _adjust_vector_entries_for_constraints!(b, constraint_storage)
     @assert length(b) == length(constraint_storage)
+    b_k = _kernel_field(b)
     fec_foreach(b) do n
-        b[n] = (1. - constraint_storage[n]) * b[n]
+        b_k[n] = (1. - constraint_storage[n]) * b_k[n]
     end
     return nothing
 end

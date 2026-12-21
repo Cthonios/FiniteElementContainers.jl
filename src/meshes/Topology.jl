@@ -1,131 +1,124 @@
-# doesn't work on 1.10
-# function _canonical_facet(nodes::NTuple{N, I}) where {N, I <: Integer}
-#     return sort(nodes)
-# end
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+The edges or the faces of a mesh. Per-element data is stored in block order, see
+[`block_names`](@ref), as matrices of size entities per element × elements. The
+entities of an element are numbered as in `edge_vertices` and `face_vertices` of
+ReferenceFiniteElements, so faces (edges in 2D) follow the Exodus side numbers.
 
-function _canonical_facet(nodes::NTuple{N,I}) where {N,I<:Integer}
-    sorted = sort!(collect(nodes))
-    return ntuple(i -> sorted[i], Val(N))
+Each entity has a direction that only depends on the global ids of its vertices:
+an edge points from its lower to its higher id, and the vertices of a face start
+at its lowest id and continue to the lower of the two neighbors. All elements,
+and all ranks of a decomposed mesh, therefore agree on it. `orientations` is `1`
+where the local vertex order of the element follows this direction and `-1`
+where it opposes it.
+"""
+struct MeshEntities{I <: Integer}
+    vertices::Vector{Vector{I}}
+    elem_to_entities::Vector{Matrix{I}}
+    orientations::Vector{Matrix{I}}
 end
 
-function _get_local_facets(el_type, conn, e)
-    # eltype = block_element_type(block)
+Base.length(entities::MeshEntities) = length(entities.vertices)
 
-    if el_type in ("HEX","HEX8")
-        n = conn[:, e]
-        return (
-            (n[1], n[2], n[3], n[4]),
-            (n[5], n[6], n[7], n[8]),
-            (n[1], n[2], n[6], n[5]),
-            (n[2], n[3], n[7], n[6]),
-            (n[3], n[4], n[8], n[7]),
-            (n[4], n[1], n[5], n[8]),
-        )
-    elseif el_type in ("QUAD", "QUAD4")
-        n1, n2, n3, n4 = conn[:, e]
-        return (
-            (n1, n2),
-            (n2, n3),
-            (n3, n4),
-            (n4, n1),
-        )
-    elseif el_type in ("TET","TETRA","TET4")
-        n1, n2, n3, n4 = conn[:, e]
-        return (
-            (n1, n2, n3),
-            (n1, n2, n4),
-            (n2, n3, n4),
-            (n1, n3, n4),
-        )
-    elseif el_type in ("TRI", "TRI3")
-        n1, n2, n3 = conn[:, e]
-        return (
-            (n1, n2),
-            (n2, n3),
-            (n3, n1),
-        )
-    else
-        error("unsupported 2D element")
-    end
-end
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Connectivity of the edges and facets of a mesh, as needed for H(curl) and H(div)
+spaces. Facets are faces in 3D and edges in 2D, where `facets === edges`.
 
-# minimum working version for likely 2d only
-function _is_oriented_positive(nodes)
-    return nodes[1] == minimum(nodes)
-end
+The vertices of a facet in an element are ordered such that its normal points
+out of the element, so the orientation of a facet is also the sign of the
+outward normal relative to the normal of the facet. This assumes elements with
+a positive Jacobian.
 
+`facet_to_elem` holds the `(block, element, side)` of each element on a facet.
+On a decomposed mesh these are only the elements of this rank.
+"""
 struct MeshTopology{I <: Integer}
-    elem_to_facets::Dict{String, Matrix{I}}
-    facets::Vector{Vector{I}}
-    facet_map::Dict{Vector{I}, I}
-    facet_orientation::Dict{String, Matrix{I}}
-    facet_to_elem::Vector{Vector{I}}
+    edges::MeshEntities{I}
+    facets::MeshEntities{I}
+    facet_to_elem::Vector{Vector{NTuple{3, I}}}
 end
 
 function MeshTopology(mesh::AbstractMesh)
-    facets = Vector{Vector{Int}}()
-    facet_map = Dict{Vector{Int}, Int}()
-    facet_to_elem = Vector{Vector{Int}}()
-    elem_to_facets = Dict{String, Matrix{Int}}()
-    facet_orientation = Dict{Tuple{String, Int, Int}, Int}()
+    elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
+    dims = unique(map(ReferenceFiniteElements.dimension, elements))
+    length(dims) == 1 || throw(ArgumentError(
+        "MeshTopology requires blocks of the same dimension but got dimensions $dims"
+    ))
 
-    adj = Dict{Vector{Int}, Vector{Tuple{String, Int, Int}}}()
+    conns = block_conns(mesh)
+    edges = _mesh_entities(conns, map(edge_vertices, elements), mesh.node_id_map)
+    facets = only(dims) == 2 ? edges :
+        _mesh_entities(conns, map(face_vertices, elements), mesh.node_id_map)
+    return MeshTopology(edges, facets, _entity_to_elem(facets))
+end
 
-    # for (block, conn) in block_conns(mesh)
-    # for (block, conn) in zip(block_names(mesh), block_conns(mesh))
-    for (block_name, conn) in zip(block_names(mesh), block_conns(mesh))
-        ne = size(conn, 2)
-        el_type = mesh.element_types[block_name]
-        nfacets = length(_get_local_facets(el_type, conn, 1))
-        elem_to_facets[block_name] = Matrix{Int}(undef, nfacets, ne)
+"""
+$(TYPEDSIGNATURES)
+Facets with a single element. On one rank of a decomposed mesh this includes the
+facets shared with other ranks, use the topology of the distributed mesh to
+exclude them.
+"""
+boundary_facets(topology::MeshTopology) = findall(x -> length(x) == 1, topology.facet_to_elem)
 
-        for e in 1:ne
-            local_facets = _get_local_facets(el_type, conn, e)
+# only the vertices matter here so linear elements represent all orders
+function _topology_element(type::String)
+    haskey(elem_type_map, uppercase(type)) || throw(ArgumentError(
+        "MeshTopology does not support the element type $type"
+    ))
+    return elem_type_map[uppercase(type)]{Lagrange, 1}()
+end
 
-            for (lf, nodes_tuple) in enumerate(local_facets)
+# positions of the vertices in the direction of the entity and the orientation
+_entity_direction(ids::NTuple{2, I}) where I <: Integer =
+    ids[1] < ids[2] ? ((1, 2), 1) : ((2, 1), -1)
 
-                key = _canonical_facet(nodes_tuple) |> collect
-                fid = get!(facet_map, key) do
-                    push!(facets, collect(key))
-                    push!(facet_to_elem, Int[])
-                    length(facets)
-                end
+function _entity_direction(ids::NTuple{N, I}) where {N, I <: Integer}
+    start = argmin(ids)
+    step = ids[mod1(start + 1, N)] < ids[mod1(start - 1, N)] ? 1 : -1
+    return ntuple(i -> mod1(start + step * (i - 1), N), Val(N)), step
+end
 
-                elem_to_facets[block_name][lf, e] = fid
+function _mesh_entities(
+    conns::Vector{Matrix{I}}, local_vertices::Vector{Matrix{Int}}, node_ids::Vector{I}
+) where I <: Integer
+    entities = MeshEntities{I}(Vector{I}[], Matrix{I}[], Matrix{I}[])
+    # triangles are padded with a zero
+    ids = Dict{NTuple{4, I}, I}()
+    for (conn, verts) in zip(conns, local_vertices)
+        _add_block_entities!(entities, ids, conn, verts, node_ids, Val(size(verts, 1)))
+    end
+    return entities
+end
 
-                # orientation (simple but extensible)
-                facet_orientation[(block_name, e, lf)] =
-                    _is_oriented_positive(nodes_tuple) ? 1 : -1
+function _add_block_entities!(
+    entities::MeshEntities{I}, ids, conn, local_vertices, node_ids, ::Val{N}
+) where {I, N}
+    elem_to_entities = Matrix{I}(undef, size(local_vertices, 2), size(conn, 2))
+    orientations = similar(elem_to_entities)
+    for e in axes(conn, 2), k in axes(local_vertices, 2)
+        nodes = ntuple(i -> conn[local_vertices[i, k], e], Val(N))
+        order, orientation = _entity_direction(map(n -> node_ids[n], nodes))
+        key = ntuple(i -> i <= N ? node_ids[nodes[order[i]]] : zero(I), Val(4))
+        elem_to_entities[k, e] = get!(ids, key) do
+            push!(entities.vertices, I[nodes[i] for i in order])
+            length(entities)
+        end
+        orientations[k, e] = orientation
+    end
+    push!(entities.elem_to_entities, elem_to_entities)
+    push!(entities.orientations, orientations)
+    return nothing
+end
 
-                push!(get!(adj, collect(key), Tuple{String, Int, Int}[]),
-                      (block_name, e, lf))
-            end
+function _entity_to_elem(entities::MeshEntities{I}) where I
+    entity_to_elem = [NTuple{3, I}[] for _ in 1:length(entities)]
+    for (b, ids) in enumerate(entities.elem_to_entities)
+        for e in axes(ids, 2), k in axes(ids, 1)
+            push!(entity_to_elem[ids[k, e]], (b, e, k))
         end
     end
-
-    for (fkey, uses) in adj
-        fid = facet_map[fkey]
-        facet_to_elem[fid] = [u[2] for u in uses]
-    end
-
-    # better pack orientations
-    facet_orientation_new = Dict{String, Matrix{Int}}()
-    # for (block, conn) in block_conns(mesh)
-    for (block_name, conn) in zip(block_names(mesh), block_conns(mesh))
-        temp = Matrix{Int}(undef, size(conn)...)
-        for e in axes(conn, 2)
-            for n in axes(conn, 1)
-                temp[n, e] = facet_orientation[(block_name, e, n)]
-            end
-        end
-        facet_orientation_new[block_name] = temp
-    end
-
-    return MeshTopology(
-        elem_to_facets,
-        facets,
-        facet_map,
-        facet_orientation_new,
-        facet_to_elem
-    )
+    return entity_to_elem
 end

@@ -4,7 +4,7 @@ cd(@__DIR__)
 v(name, version) = PackageSpec(; name, version)
 common = [v("Krylov", "0.10.13")]
 envs = [
-    "fec"       => [v("Gmsh", "0.3.1"), v("Tensors", "1.17.2"), v("ReferenceFiniteElements", "0.14.11")],
+    "fec"       => [v("Gmsh", "0.3.1"), v("Tensors", "1.17.2"), v("ReferenceFiniteElements", "0.15.0")],
     "ferrite"   => [v("Ferrite", "1.7.0"), v("FerriteGmsh", "1.5.0"), v("Tensors", "1.17.2")],
     "gridap"    => [v("Gridap", "0.20.12"), v("GridapGmsh", "0.7.4")],
     "finetools" => [v("FinEtools", "8.2.13"), v("Gmsh", "0.3.1"), v("Tensors", "1.17.2")],

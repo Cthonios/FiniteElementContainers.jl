@@ -12,7 +12,54 @@ KA.get_backend(asm::AbstractAssembler) = KA.get_backend(asm.dof)
 const FieldOrFields = Union{AbstractField, Tuple{AbstractField, Vararg{AbstractField}}}
 const RefFEOrRefFEs = Union{ReferenceFE, Tuple{ReferenceFE, Vararg{ReferenceFE}}}
 
-@inline _connectivity_data(conns) = conns.data
+# The connectivities that the element loop of block b reads: the dofs, the nodes of the
+# geometry (nothing if they are the dofs) and the signs of the dofs (nothing if the dofs
+# have no direction), each as its data and the offset of the block. They are taken once
+# per block, so which gathers and scatters an element uses is fixed by their types.
+_element_connectivities(fspace::FunctionSpace, b::Int) = _block_data(fspace.dof_conns, b), nothing, nothing
+function _element_connectivities(fspace::FunctionSpace{B, L2Field}, b::Int) where B
+  return _block_data(fspace.dof_conns, b), _block_data(fspace.elem_conns, b), nothing
+end
+function _element_connectivities(fspace::FunctionSpace{B, HdivField}, b::Int) where B
+  return _block_data(fspace.dof_conns, b), _block_data(fspace.elem_conns, b), _block_data(fspace.dof_signs, b)
+end
+_block_data(conns::Connectivity, b::Int) = get_data(conns), block_offset(conns, b)
+
+foreach_element(f, fspace::FunctionSpace, b::Int; kwargs...) = foreach_element(f, fspace.dof_conns, b; kwargs...)
+
+# the dofs, nodes and signs of element e
+@inline function _element_connectivity(ref_fe::ReferenceFE, dofs, nodes, signs, e::Int)
+  N = Val(ReferenceFiniteElements.num_cell_dofs(ref_fe))
+  dofs_e = _element_entries(dofs, N, e)
+  return dofs_e, _element_nodes(ref_fe, nodes, dofs_e, e), _element_entries(signs, N, e)
+end
+
+@inline _element_entries(::Nothing, ::Val{N}, e::Int) where N = nothing
+@inline function _element_entries((data, offset)::Tuple{AbstractVector, Int}, ::Val{N}, e::Int) where N
+  return SVector{N, Int}(ntuple(i -> @inbounds(data[offset + (e - 1) * N + i - 1]), Val(N)))
+end
+
+@inline _element_nodes(ref_fe, ::Nothing, dofs_e, e::Int) = dofs_e
+@inline function _element_nodes(ref_fe, nodes, dofs_e, e::Int)
+  geometry = ReferenceFiniteElements.geometry_element(ref_fe)
+  return _element_entries(nodes, Val(ReferenceFiniteElements.num_cell_dofs(geometry)), e)
+end
+
+# The dofs of an element with signs s are s .* (its dofs in the reference element), so
+# the values of an element are s .* (global values) and an element vector R or matrix K
+# goes into the global system as s .* R or (s * s') .* K. Diagonals are unchanged.
+@inline _signed(u_el, ::Nothing) = u_el
+@inline function _signed(u_el::SVector{L, T}, signs::SVector{N, Int}) where {L, T, N}
+  NF = L ÷ N
+  return SVector{L, T}(ntuple(i -> signs[(i - 1) ÷ NF + 1] * u_el[i], Val(L)))
+end
+@inline _signed(K_el::SMatrix, ::Nothing, ::Nothing) = K_el
+@inline function _signed(K_el::SMatrix{R, C, T, L}, row_signs, col_signs) where {R, C, T, L}
+  s_r = _signed(ones(SVector{R, Int}), row_signs)
+  s_c = _signed(ones(SVector{C, Int}), col_signs)
+  return SMatrix{R, C, T, L}(ntuple(i -> s_r[(i - 1) % R + 1] * s_c[(i - 1) ÷ R + 1] * K_el[i], Val(L)))
+end
+
 @inline _element_matvec(K_el, v_el) = K_el * v_el
 @inline _num_quadrature_points(ref_fe) = num_cell_quadrature_points(ref_fe)
 
@@ -40,6 +87,10 @@ end
 
 struct AssembledDiagonal <: AssembledReturnType
 end
+
+@inline _signed_value(::AssembledVector, R_el::SVector, signs) = _signed(R_el, signs)
+@inline _signed_value(::AssembledMatrix, K_el::SMatrix, signs) = _signed(K_el, signs, signs)
+@inline _signed_value(::Union{AssembledDiagonal, IndexedAssembledReturnType}, val_el, signs) = val_el
 
 @inline function _accumulate_q_value(::AdditiveAssembledReturnType, storage, val_q, val_e, q, e)
   return val_e + val_q
@@ -91,8 +142,8 @@ function _assemble_element!(
   conns, # all connectivities for this element
   ::Int
 ) where {NDOF, T <: Number}
-  n_dofs = size(storage, 1)
-  for d in axes(storage, 1)
+  n_dofs = num_fields(storage)
+  for d in 1:n_dofs
     for n in axes(conns, 1)
       global_id = n_dofs * (conns[n] - 1) + d
       local_id = n_dofs * (n - 1) + d
@@ -251,32 +302,48 @@ $(TYPEDSIGNATURES)
   return u_el
 end
 
-@inline function _element_level_fields_flat(U::H1Field{T, D, NF}, ref_fe, conns) where {T, D, NF}
+@inline function _element_level_fields_flat(U::AbstractContinuousField{T, D, NF}, ref_fe, conns) where {T, D, NF}
   NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
   NxNDof = NNPE * NF
   u_el = @views SVector{NxNDof, eltype(U)}(U[:, conns])
   return u_el
 end
 
-@inline function element_level_fields(ref_fe, conn, X, U, U_old)
-  x_el = _element_level_fields_flat(X, ref_fe, conn)
-  u_el = _element_level_fields_flat(U, ref_fe, conn)
-  u_el_old = _element_level_fields_flat(U_old, ref_fe, conn)
+@inline function _element_level_fields_flat(
+  U::Union{L2Field{<:Any, T, <:Any, <:Any, NF}, L2FieldView{T, <:Any, NF}}, ref_fe, conns::SVector{NNPE, Int}
+) where {T, NF, NNPE}
+  return SVector{NNPE * NF, T}(ntuple(i -> U[NF * (conns[(i - 1) ÷ NF + 1] - 1) + (i - 1) % NF + 1], Val(NNPE * NF)))
+end
+
+@inline function _element_coordinates(X::H1Field{T, D, ND}, nodes::SVector{N, Int}) where {T, D, ND, N}
+  return @views SVector{ND * N, T}(X[:, nodes])
+end
+
+@inline function _element_coordinates_matrix(X::H1Field{T, D, ND}, nodes::SVector{N, Int}) where {T, D, ND, N}
+  return @views SMatrix{ND, N, T, ND * N}(X[:, nodes])
+end
+
+@inline function _element_values(U, ref_fe, dofs_e, signs_e)
+  return _signed(_element_level_fields_flat(U, ref_fe, dofs_e), signs_e)
+end
+
+@inline function element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U, U_old)
+  x_el = _element_coordinates(X, nodes_e)
+  u_el = _element_values(U, ref_fe, dofs_e, signs_e)
+  u_el_old = _element_values(U_old, ref_fe, dofs_e, signs_e)
   return x_el, u_el, u_el_old
 end
 
-@inline function element_level_fields(ref_fe, conn, X, U, U_old, V)
-  x_el = _element_level_fields_flat(X, ref_fe, conn)
-  u_el = _element_level_fields_flat(U, ref_fe, conn)
-  u_el_old = _element_level_fields_flat(U_old, ref_fe, conn)
-  v_el = _element_level_fields_flat(V, ref_fe, conn)
-  return x_el, u_el, u_el_old, v_el
+@inline function element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U, U_old, V)
+  x_el, u_el, u_el_old = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U, U_old)
+  return x_el, u_el, u_el_old, _element_values(V, ref_fe, dofs_e, signs_e)
 end
 
 """
 $(TYPEDSIGNATURES)
 """
-@inline function _element_scratch(::AssembledMatrix, ref_fe, U::H1Field{T, D, NF}) where {T, D, NF}
+@inline function _element_scratch(::AssembledMatrix, ref_fe, U::AbstractField)
+  NF = num_fields(U)
   NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
   NxNDof = NNPE * NF
   K_el = zeros(SMatrix{NxNDof, NxNDof, eltype(U), NxNDof * NxNDof})
@@ -301,14 +368,16 @@ end
 """
 $(TYPEDSIGNATURES)
 """
-@inline function _element_scratch(::AssembledVector, ref_fe, U::H1Field{T, D, NF}) where {T, D, NF}
+@inline function _element_scratch(::AssembledVector, ref_fe, U::AbstractField)
+  NF = num_fields(U)
   NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
   NxNDof = NNPE * NF
   R_el = zeros(SVector{NxNDof, eltype(U)})
   return R_el
 end
 
-@inline function _element_scratch(::AssembledDiagonal, ref_fe, U::H1Field{T, D, NF}) where {T, D, NF}
+@inline function _element_scratch(::AssembledDiagonal, ref_fe, U::AbstractField)
+  NF = num_fields(U)
   NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
   NxNDof = NNPE * NF
   return zeros(SVector{NxNDof, eltype(U)})
@@ -320,11 +389,12 @@ Element level storage of element ```e``` for an in-place matrix assembly,
 an ```ElementMatrix``` over the values of its block.
 """
 @inline function _element_storage(
-  ::AssembledMatrix, storage, ref_fe, U::H1Field{T, D, NF}, conn, e
-) where {T, D, NF}
+  ::AssembledMatrix, storage, ref_fe, U::AbstractField, dofs_e, signs_e, e
+)
+  NF = num_fields(U)
   NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
   NxNDof = NNPE * NF
-  return ElementMatrix(storage, Val(NxNDof), e)
+  return ElementMatrix(storage, Val(NxNDof), Val(NxNDof), e, signs_e, signs_e)
 end
 
 """
@@ -333,39 +403,48 @@ Element level storage of element ```e``` for an in-place vector assembly,
 an ```ElementVector``` over the field.
 """
 @inline function _element_storage(
-  ::AssembledVector, storage::AbstractField, ref_fe, U, conn, e
+  ::AssembledVector, storage::AbstractField, ref_fe, U, dofs_e, signs_e, e
 )
-  return ElementVector(storage, conn)
+  return ElementVector(storage, dofs_e, signs_e)
 end
 
 # element level sparse vector storage of a block, element e owns a
 # contiguous chunk of NNPE * NF values
 @inline function _element_storage(
-  ::AssembledVector, storage::AbstractVector, ref_fe, U::H1Field{T, D, NF}, conn, e
-) where {T, D, NF}
+  ::AssembledVector, storage::AbstractVector, ref_fe, U::AbstractField, dofs_e, signs_e, e
+)
+  NF = num_fields(U)
   NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
-  return _contiguous_element_vector(storage, Val(NNPE * NF), e)
+  return _contiguous_element_vector(storage, Val(NNPE * NF), e, signs_e)
 end
 
 # fields are vectors too, but are always assembled into through the connectivity
 @inline function _element_storage(
-  ::AssembledVector, storage::AbstractField, ref_fe, U::H1Field{T, D, NF}, conn, e
-) where {T, D, NF}
-  return ElementVector(storage, conn)
+  ::AssembledVector, storage::AbstractField, ref_fe, U::AbstractField, dofs_e, signs_e, e
+)
+  return ElementVector(storage, dofs_e, signs_e)
 end
 
-@inline function _contiguous_element_vector(storage, ::Val{NDOF}, e::Int) where NDOF
+# the diagonal of (s * s') .* K is the diagonal of K
+@inline function _element_storage(::AssembledDiagonal, storage, ref_fe, U, dofs_e, signs_e, e)
+  return _element_storage(AssembledVector(), storage, ref_fe, U, dofs_e, _no_signs(signs_e), e)
+end
+@inline _no_signs(signs) = nothing
+@inline _no_signs(signs::Tuple) = map(_no_signs, signs)
+
+@inline function _contiguous_element_vector(storage, ::Val{NDOF}, e::Int, signs = nothing) where NDOF
   offset = (e - 1) * NDOF
-  return ElementVector(storage, SVector{NDOF, Int}(ntuple(i -> offset + i, Val(NDOF))))
+  return ElementVector(storage, SVector{NDOF, Int}(ntuple(i -> offset + i, Val(NDOF))), signs)
 end
 
 @inline function _element_scratch(
   ::AssembledMatrix,
   ref_fe_row,
-  U_row::H1Field{T, D, NFr},
+  U_row::AbstractField,
   ref_fe_col,
-  U_col::H1Field{T, D, NFc},
-) where {T, D, NFr, NFc}
+  U_col::AbstractField,
+)
+  T, NFr, NFc = eltype(U_row), num_fields(U_row), num_fields(U_col)
   nr = num_cell_dofs(ref_fe_row) * NFr
   nc = num_cell_dofs(ref_fe_col) * NFc
   return zeros(SMatrix{nr, nc, T, nr * nc})
@@ -461,7 +540,7 @@ function residual(asm::AbstractAssembler)
       dof = asm.dof
       side_as = dof.periodic_side_a_dofs
       side_bs = dof.periodic_side_b_dofs
-      res_storage = asm.residual_storage
+      res_storage = _kernel_field(asm.residual_storage)
       fec_foreach(side_as) do n
         # still need this lock to be safe in the case where we hit
         # corner nodes potentially. Without it, simple regression tests fail
@@ -512,7 +591,7 @@ function _assemble_block!(
   physics::AbstractPhysics, #ref_fe::ReferenceFE,
   t::T, dt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  conns_all, ref_fe::RefFEOrRefFEs,
+  fspace, ref_fe::RefFEOrRefFEs,
   X::FieldOrFields, U::Solution, U_old::Solution, 
   return_type::R;
   gpu_block_size = 256
@@ -521,17 +600,17 @@ function _assemble_block!(
   Solution <: FieldOrFields,
   R        <: AssembledReturnType
 }
-  conns = _connectivity_data(conns_all)
-  coffset = block_offset(conns_all, b)
-  foreach_element(conns_all, b; block_size = gpu_block_size) do e
-    conn = connectivity(ref_fe, conns, e, coffset)
-    x_el, u_el, u_el_old = element_level_fields(ref_fe, conn, X, U, U_old)
+  dofs, nodes, signs = _element_connectivities(fspace, b)
+  field_b, U_b, U_old_b = _kernel_field(field, b), _kernel_field(U, b), _kernel_field(U_old, b)
+  foreach_element(fspace, b; block_size = gpu_block_size) do e
+    dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
+    x_el, u_el, u_el_old = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U_b, U_old_b)
     props_el = properties(props, e, b)
     val_el = _element_quantity(
-      assembly_granularity(physics), return_type, field, func, physics, ref_fe,
-      x_el, t, dt, u_el, u_el_old, state_old, state_new, e, b, props_el, U
+      assembly_granularity(physics), return_type, field_b, func, physics, ref_fe,
+      x_el, t, dt, u_el, u_el_old, state_old, state_new, e, b, props_el, U_b
     )
-    _assemble_element!(field, val_el, conn, e)
+    _assemble_element!(field_b, _signed_value(return_type, val_el, signs_e), dofs_e, e)
   end
 end
 
@@ -542,21 +621,21 @@ function _assemble_block!(
   physics::AbstractPhysics,
   t::T, Δt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  conns_all, ref_fe::RefFEOrRefFEs,
+  fspace, ref_fe::RefFEOrRefFEs,
   X::FieldOrFields, U::Solution, U_old::Solution;
   gpu_block_size = 256
 ) where {
   T        <: Number,
   Solution <: FieldOrFields
 }
-  conns = _connectivity_data(conns_all)
-  coffset = block_offset(conns_all, b)
-  foreach_element(conns_all, b; block_size = gpu_block_size) do e
-    conn = connectivity(ref_fe, conns, e, coffset)
-    x_el, u_el, u_el_old = element_level_fields(ref_fe, conn, X, U, U_old)
+  dofs, nodes, signs = _element_connectivities(fspace, b)
+  field_b, U_b, U_old_b = _kernel_field(field, b), _kernel_field(U, b), _kernel_field(U_old, b)
+  foreach_element(fspace, b; block_size = gpu_block_size) do e
+    dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
+    x_el, u_el, u_el_old = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U_b, U_old_b)
     props_el = properties(props, e, b)
     states = ElementState(state_old, state_new, e, b)
-    K_el = _element_storage(AssembledMatrix(), field, ref_fe, U, conn, e)
+    K_el = _element_storage(AssembledMatrix(), field_b, ref_fe, U_b, dofs_e, signs_e, e)
     func!(K_el, physics, ref_fe, x_el, t, Δt, props_el, states, u_el, u_el_old)
   end
 end

@@ -393,6 +393,382 @@ function test_partitioned_poisson_solve(ranks, dir)
     return nothing
 end
 
+function _write_topology_meshes(ranks, dir)
+    map_main(ranks) do _
+        for (type, counts) in (("hex", (4, 4, 5)), ("tet", (4, 4, 5)), ("tri", (7, 6)))
+            ND = length(counts)
+            mesh = StructuredMesh(type, ntuple(_ -> 0., ND), ntuple(_ -> 1., ND), counts)
+            # all interior facets from one side or the other, so that for any
+            # decomposition the owner of some facet does not have its side
+            facet_to_elem = FiniteElementContainers.MeshTopology(mesh).facet_to_elem
+            interior = filter(x -> length(x) == 2, facet_to_elem)
+            for i in 1:2
+                name = "interior_$i"
+                mesh.sideset_names[length(mesh.sideset_names) + 1] = name
+                mesh.sideset_elems[name] = [x[i][2] for x in interior]
+                mesh.sideset_sides[name] = [x[i][3] for x in interior]
+            end
+            # The sides of elements that share no nodes. An element on a node
+            # between ranks is then the only one with it in its side set, and for
+            # any decomposition some of them are not on the owner of the node.
+            if type == "tri"
+                coloring = FiniteElementContainers.NodalColoring(mesh)
+                for c in 1:FiniteElementContainers.num_colors(coloring)
+                    name = "color_$c"
+                    elems = FiniteElementContainers.get_elements_by_color(coloring, 1, c)
+                    mesh.sideset_names[length(mesh.sideset_names) + 1] = name
+                    mesh.sideset_elems[name] = repeat(elems; inner = 3)
+                    mesh.sideset_sides[name] = repeat(1:3, length(elems))
+                end
+            end
+            FiniteElementContainers.write_to_file(mesh, joinpath(dir, "topology_$type.g"); force = true)
+        end
+
+        # The elements of block_1 share no nodes, so for any decomposition each of its
+        # nodes between ranks has an element of block_1 on only one of them.
+        mesh = StructuredMesh("tri", (0., 0.), (1., 1.), (7, 6))
+        conn = mesh.element_conns["block_1"]
+        elems = FiniteElementContainers.get_elements_by_color(FiniteElementContainers.NodalColoring(mesh), 1, 1)
+        others = setdiff(axes(conn, 2), elems)
+        mesh.element_conns["block_1"], mesh.element_conns["block_2"] = conn[:, elems], conn[:, others]
+        mesh.element_id_maps["block_1"] = collect(eachindex(elems))
+        mesh.element_id_maps["block_2"] = length(elems) .+ eachindex(others)
+        push!(mesh.element_block_names, "block_2")
+        mesh.element_block_names_map[2] = "block_2"
+        mesh.element_types["block_2"] = mesh.element_types["block_1"]
+        # the elements have been renumbered
+        foreach(empty!, (mesh.sideset_names, mesh.sideset_elems, mesh.sideset_nodes, mesh.sideset_sides, mesh.sideset_side_nodes))
+        FiniteElementContainers.write_to_file(mesh, joinpath(dir, "topology_blocks.g"); force = true)
+
+        # a strip with a block that is not on all ranks
+        mesh = StructuredMesh("quad", (0., 0.), (8., 1.), (9, 2))
+        conn = mesh.element_conns["block_1"]
+        mesh.element_conns["block_1"], mesh.element_conns["block_2"] = conn[:, 1:6], conn[:, 7:8]
+        mesh.element_id_maps["block_1"], mesh.element_id_maps["block_2"] = collect(1:6), [7, 8]
+        push!(mesh.element_block_names, "block_2")
+        mesh.element_block_names_map[2] = "block_2"
+        mesh.element_types["block_2"] = "QUAD4"
+        FiniteElementContainers.write_to_file(mesh, joinpath(dir, "topology_strip.g"); force = true)
+    end
+    PartitionedArrays.barrier(ranks)
+    return nothing
+end
+
+function test_partitioned_topology(ranks, dir, mesh_name)
+    FEC = FiniteElementContainers
+    mesh_file = joinpath(dir, mesh_name)
+    topology_s = FEC.MeshTopology(UnstructuredMesh(mesh_file))
+    mesh = UnstructuredMesh(mesh_file, length(ranks), ranks)
+    topology = FEC.MeshTopology(mesh)
+    gather_parts(x) = reduce(vcat, _gather_all(x))
+
+    # decomposed node maps index the serial nodes
+    for (name, partition) in ((:edges, topology.edge_partition), (:facets, topology.facet_partition))
+        entities_s = getfield(topology_s, name)
+        local_vertices = map(topology.topology, mesh.mesh) do t, m
+            [m.node_id_map[v] for v in getfield(t, name).vertices]
+        end
+        # padded so that they can be gathered over MPI
+        flat = gather_parts(map(x -> reduce(vcat, [[v; zeros(Int, 4 - length(v))] for v in x]; init = Int[]), local_vertices))
+        keys = [filter(!iszero, flat[i:i + 3]) for i in 1:4:length(flat)]
+        gids = gather_parts(map(x -> collect(Int, local_to_global(x)), partition))
+        owners = gather_parts(map(x -> collect(Int, local_to_owner(x)), partition))
+        holders = gather_parts(map((r, x) -> fill(Int(r), length(x)), ranks, local_vertices))
+
+        # one id for each entity, with the same direction on all ranks
+        gid_to_key = Dict(zip(gids, keys))
+        @test all(gid_to_key[g] == k for (g, k) in zip(gids, keys))
+        @test sort(collect(Base.keys(gid_to_key))) == 1:length(entities_s)
+        @test issetequal(sort.(values(gid_to_key)), sort.(entities_s.vertices))
+        highest = Dict{Int, Int}()
+        for (g, r) in zip(gids, holders)
+            highest[g] = max(get(highest, g, 0), r)
+        end
+        @test all(highest[g] == o for (g, o) in zip(gids, owners))
+
+        # the partition can be used for distributed vectors
+        x = pfill(0., partition)
+        map(own_values(x), partition) do vals, indices
+            vals .= own_to_global(indices)
+        end
+        consistent!(x) |> wait
+        @test gather_parts(map(collect, local_values(x))) == gids
+    end
+
+    # signs of the elements on both sides of a facet cancel, also between ranks
+    signs = pfill(0., topology.facet_partition)
+    map(local_values(signs), topology.topology) do vals, t
+        for (ids, orientations) in zip(t.facets.elem_to_entities, t.facets.orientations)
+            for i in eachindex(ids)
+                vals[ids[i]] += orientations[i]
+            end
+        end
+    end
+    assemble!(signs) |> wait
+    consistent!(signs) |> wait
+    boundary = FEC.boundary_facets(topology)
+    consistent_signs = map(local_values(signs), boundary) do vals, facets
+        all(i -> abs(vals[i]) == (i in facets), eachindex(vals))
+    end
+    @test all(_gather_all(consistent_signs))
+    @test sum(_gather_all(map(length, boundary))) == length(FEC.boundary_facets(topology_s))
+    return nothing
+end
+
+function test_partitioned_sideset_dirichlet(ranks, dir)
+    mesh_file = joinpath(dir, "topology_tri.g")
+    mesh_s = UnstructuredMesh(mesh_file)
+    mesh = UnstructuredMesh(mesh_file, length(ranks), ranks)
+    for (name, nodes) in mesh_s.sideset_nodes
+        agree = map(mesh.mesh) do m
+            issetequal(m.node_id_map[m.sideset_nodes[name]], intersect(m.node_id_map, nodes))
+        end
+        @test all(_gather_all(agree))
+    end
+
+    bc(X, _) = 0.1 + X[1] + 0.2 * X[2]
+    for name in filter(startswith("color"), sort(collect(keys(mesh_s.sideset_nodes))))
+        test_partitioned_against_serial(
+            ranks, dir, "topology_tri.g", AdvectionDiffusion((X, _) -> X[1]),
+            V -> ScalarFunction(V, "u"), [DirichletBC("u", bc; sideset_name = name)]
+        )
+    end
+    return nothing
+end
+
+function test_partitioned_block_dirichlet(ranks, dir)
+    mesh_file = joinpath(dir, "topology_blocks.g")
+    mesh_s = UnstructuredMesh(mesh_file)
+    mesh = UnstructuredMesh(mesh_file, length(ranks), ranks)
+    bc(X, _) = 0.1 + X[1] + 0.2 * X[2]
+    for name in block_names(mesh_s)
+        nodes = unique(mesh_s.element_conns[name])
+        agree = map(mesh.mesh) do m
+            local_nodes = FiniteElementContainers._block_nodes(m, name)
+            issorted(local_nodes) && issetequal(m.node_id_map[local_nodes], intersect(m.node_id_map, nodes))
+        end
+        @test all(_gather_all(agree))
+    end
+    test_partitioned_against_serial(
+        ranks, dir, "topology_blocks.g", AdvectionDiffusion((X, _) -> X[1]),
+        V -> ScalarFunction(V, "u"), [DirichletBC("u", bc; block_name = "block_1")]
+    )
+    return nothing
+end
+
+function test_partitioned_hdiv_dofs(ranks, dir, mesh_name, sset_names)
+    FEC = FiniteElementContainers
+    mesh_file = joinpath(dir, mesh_name)
+    dbcs = [DirichletBC("flux_y", (_, _) -> 0.; sideset_name = name) for name in sset_names]
+    syms = ("flux_x", "flux_y")
+    gather_parts(x) = reduce(vcat, _gather_all(x))
+
+    mesh_s = UnstructuredMesh(mesh_file)
+    dof_s = DofManager(VectorFunction(FunctionSpace(mesh_s, HdivField, Lagrange), syms))
+    ddofs_s = dirichlet_dofs(mesh_s, dof_s, dbcs)
+
+    mesh = UnstructuredMesh(mesh_file, length(ranks), ranks)
+    dof = DofManager(VectorFunction(FunctionSpace(mesh, HdivField, Lagrange), syms), dbcs)
+    topology = FEC.MeshTopology(mesh)
+
+    # the dofs of a facet have its global id and owner
+    same_ids = map(dof.field_partition, topology.facet_partition) do field, facets
+        gids = local_to_global(facets)
+        local_to_global(field) == [2 * (g - 1) + d for g in gids for d in 1:2] &&
+            local_to_owner(field) == repeat(local_to_owner(facets); inner = 2)
+    end
+    @test all(_gather_all(same_ids))
+    @test PartitionedArrays.getany(map(global_length, dof.field_partition)) == length(dof_s)
+
+    # constraints match the serial ones on all ranks, also on ghosts
+    serial_keys = [sort(v) for v in FEC.MeshTopology(mesh_s).facets.vertices]
+    constrained = Set(serial_keys[cld(d, 2)] for d in ddofs_s)
+    agree = map(dof.local_dof_managers, topology.topology, mesh.mesh) do dof_l, t, m
+        expected = [2 * f for (f, v) in enumerate(t.facets.vertices) if sort(m.node_id_map[v]) in constrained]
+        sort(dof_l.dirichlet_dofs) == expected
+    end
+    @test all(_gather_all(agree))
+    Uu = create_unknowns(dof)
+    @test length(Uu) == length(dof_s) - length(ddofs_s)
+
+    # values of the unknowns reach all copies of a facet
+    map(own_values(Uu), dof.own_unknown_to_field, dof.field_partition) do vals, o2f, indices
+        vals .= local_to_global(indices)[o2f]
+    end
+    U = create_field(dof)
+    @test all(_gather_all(map(x -> x isa HdivField, local_values(U))))
+    update_field_unknowns!(U, dof, Uu)
+    correct = map(local_values(U), dof.field_partition, dof.local_dof_managers) do vals, indices, dof_l
+        expected = collect(Float64, local_to_global(indices))
+        expected[dof_l.dirichlet_dofs] .= 0.
+        vec(vals) == expected
+    end
+    @test all(_gather_all(correct))
+    # there are no Raviart-Thomas elements in this space
+    @test_throws ArgumentError SparseMatrixAssembler(dof)
+    return nothing
+end
+
+function test_partitioned_hdiv_solve(ranks, dir, mesh_name; inplace)
+    FEC = FiniteElementContainers
+    mesh_file = joinpath(dir, mesh_name)
+    physics = GradDiv(x -> SVector{2, Float64}(sin(3. * x[1] * x[2]), exp(x[2]) - x[1]))
+    dbcs = DirichletBC[
+        DirichletBC("u", (x, _) -> cos(2. * x[2]); sideset_name = "left"),
+        DirichletBC("u", (x, _) -> x[1]^2; sideset_name = "bottom")
+    ]
+    bc_kwargs = (;
+        dirichlet_bcs = dbcs,
+        neumann_bcs = NeumannBC[NeumannBC("u", (x, _) -> SVector{1, Float64}(1. + x[2]), "right")]
+    )
+    res_func, stiff_func = inplace ? (residual!, stiffness!) : (residual, stiffness)
+
+    mesh_s = UnstructuredMesh(mesh_file)
+    u_s = ScalarFunction(FunctionSpace(mesh_s, HdivField, RaviartThomas), "u")
+    asm_s = SparseMatrixAssembler(u_s)
+    p_s = create_parameters(mesh_s, asm_s, physics, zeros(0); bc_kwargs...)
+    update_bc_values!(p_s, asm_s)
+    Uu_s = create_unknowns(asm_s)
+    assemble_stiffness!(asm_s, stiffness, Uu_s, p_s)
+    assemble_vector!(asm_s, residual, Uu_s, p_s)
+    assemble_vector_neumann_bc!(asm_s, Uu_s, p_s)
+    Uu_s .-= stiffness(asm_s) \ residual(asm_s)
+    U_s = create_field(asm_s)
+    update_field_dirichlet_bcs!(U_s, p_s.dirichlet_bcs)
+    update_field_unknowns!(U_s, asm_s.dof, Uu_s)
+
+    mesh = UnstructuredMesh(mesh_file, length(ranks), ranks)
+    dof = DofManager(ScalarFunction(FunctionSpace(mesh, HdivField, RaviartThomas), "u"), dbcs)
+    asm = SparseMatrixAssembler(dof; use_inplace_methods = inplace)
+    p = create_parameters(mesh, asm, physics, zeros(0); bc_kwargs...)
+    update_bc_values!(p, asm)
+    Uu, U = create_unknowns(asm), create_field(asm)
+    update_field_dirichlet_bcs!(U, p)
+    update_field_unknowns!(U, dof, Uu)
+    assemble_stiffness!(asm, stiff_func, U, p)
+    assemble_vector!(asm, res_func, U, p)
+    assemble_vector_neumann_bc!(asm, U, p)
+    K, R = stiffness(asm), residual(asm)
+    workspace = CgWorkspace(K, -R)
+    Krylov.cg!(workspace, K, -R; atol = 1.e-13, rtol = 1.e-13)
+    ΔUu, stats = Krylov.results(workspace)
+    @test stats.solved
+    copyto!(Uu, ΔUu)
+    update_field_unknowns!(U, dof, Uu)
+
+    # the same values on all ranks, ghosts included, also in sign
+    values_s = Dict(sort(v) => U_s[f] for (f, v) in enumerate(FEC.MeshTopology(mesh_s).facets.vertices))
+    agree = map(partition(U), mesh.mesh) do U_local, m
+        facets = FEC.MeshTopology(m).facets.vertices
+        length(facets) == length(U_local) &&
+            all(f -> isapprox(U_local[f], values_s[sort(m.node_id_map[facets[f]])]; atol = 1.e-10), eachindex(facets))
+    end
+    @test all(_gather_all(agree))
+    return nothing
+end
+
+function test_partitioned_mixed_poisson(ranks, dir, mesh_name)
+    FEC = FiniteElementContainers
+    mesh_file = joinpath(dir, mesh_name)
+    physics = MixedPoisson(x -> sin(3. * x[1] * x[2]) + x[1])
+    props = SVector{1, Float64}(1.7)
+    dbcs = DirichletBC[DirichletBC("sigma", (x, _) -> cos(2. * x[2]); sideset_name = "left")]
+    bc_kwargs = (;
+        dirichlet_bcs = dbcs,
+        neumann_bcs = NeumannBC[NeumannBC("sigma", (x, _) -> SVector{1, Float64}(1. + x[2]), "right")]
+    )
+    fields(mesh) = (
+        ScalarFunction(FunctionSpace(mesh, HdivField, RaviartThomas), "sigma"),
+        ScalarFunction(FunctionSpace(mesh, L2Field, Lagrange; p_degree = 0), "u")
+    )
+    centroid(m, conn) = round.(sum(m.nodal_coords[:, n] for n in conn) / length(conn); digits = 10)
+
+    mesh_s = UnstructuredMesh(mesh_file)
+    asm_s = BlockSparseMatrixAssembler(fields(mesh_s))
+    p_s = create_parameters(mesh_s, asm_s, physics, props; bc_kwargs...)
+    update_bc_values!(p_s, asm_s)
+    Uu_s = create_unknowns(asm_s)
+    assemble_stiffness!(asm_s, stiffness, Uu_s, p_s)
+    assemble_vector!(asm_s, residual, Uu_s, p_s)
+    assemble_vector_neumann_bc!(asm_s, Uu_s, p_s)
+    Uu_s .-= stiffness(asm_s) \ residual(asm_s)
+    assemble_vector!(asm_s, residual, Uu_s, p_s)
+    U_σ_s, U_u_s = p_s.field
+    σ_s = Dict(sort(v) => U_σ_s[f] for (f, v) in enumerate(FEC.MeshTopology(mesh_s).facets.vertices))
+    V_s = FEC.function_space(asm_s.dof[2])
+    u_s = Dict(
+        centroid(mesh_s, conn) => U_u_s[only(dofs)]
+        for b in 1:FEC.num_blocks(V_s)
+        for (conn, dofs) in zip(eachcol(coordinate_connectivity(V_s, b)), eachcol(connectivity(V_s, b)))
+    )
+
+    mesh = UnstructuredMesh(mesh_file, length(ranks), ranks)
+    asm = BlockSparseMatrixAssembler(fields(mesh), dbcs)
+    p = create_parameters(mesh, asm, physics, props; bc_kwargs...)
+    update_bc_values!(p, asm)
+    Uu, U = create_unknowns(asm), create_field(asm)
+    update_field_dirichlet_bcs!(U, p)
+    update_field_unknowns!(U, asm.dof, Uu)
+    assemble_stiffness!(asm, stiffness, U, p)
+    assemble_vector!(asm, residual, U, p)
+    assemble_vector_neumann_bc!(asm, U, p)
+    K, R = stiffness(asm), residual(asm)
+    # the system is indefinite, so it is solved on one rank
+    ΔUu = -(centralize(K) \ collect(R))
+    map(own_values(Uu), partition(axes(R, 1))) do vals, indices
+        vals .= ΔUu[own_to_global(indices)]
+    end
+    update_field_unknowns!(U, asm.dof, Uu)
+
+    # the same values on all ranks, ghosts included
+    agree = map(partition(U), mesh.mesh, asm.dof.local_dof_managers) do U_local, m, dofs
+        facets = FEC.MeshTopology(m).facets.vertices
+        V = FEC.function_space(dofs[2])
+        n_σ = length(dofs[1])
+        σ_ok = n_σ == length(facets) && all(eachindex(facets)) do f
+            isapprox(U_local[f], σ_s[sort(m.node_id_map[facets[f]])]; atol = 1.e-9)
+        end
+        u_ok = length(U_local) == n_σ + length(dofs[2]) && all(1:FEC.num_blocks(V)) do b
+            all(zip(eachcol(coordinate_connectivity(V, b)), eachcol(connectivity(V, b)))) do (conn, d)
+                isapprox(U_local[n_σ + only(d)], u_s[centroid(m, conn)]; atol = 1.e-9)
+            end
+        end
+        σ_ok && u_ok
+    end
+    @test all(_gather_all(agree))
+    return nothing
+end
+
+# facets between two ranks only have a value on one of them
+function test_partitioned_hdiv_interior_bcs(ranks, dir)
+    mesh = UnstructuredMesh(joinpath(dir, "topology_tri.g"), length(ranks), ranks)
+    u = ScalarFunction(FunctionSpace(mesh, HdivField, RaviartThomas), "u")
+    dbcs = DirichletBC[DirichletBC("u", (_, _) -> 1.; sideset_name = "interior_1")]
+    asm = SparseMatrixAssembler(DofManager(u, dbcs))
+    physics = GradDiv(x -> x)
+    @test_throws ArgumentError create_parameters(mesh, asm, physics, zeros(0); dirichlet_bcs = dbcs)
+    return nothing
+end
+
+function test_partitioned_empty_block(ranks, dir)
+    mesh_file = joinpath(dir, "topology_strip.g")
+    mesh = UnstructuredMesh(mesh_file, length(ranks), ranks)
+    empty_blocks = map(mesh.mesh) do m
+        @test all(==("QUAD4"), uppercase.(values(m.element_types)))
+        @test all(conn -> size(conn, 1) == 4, values(m.element_conns))
+        return count(isempty, values(m.element_conns))
+    end
+    @test sum(_gather_all(empty_blocks)) > 0
+    for type in (H1Field, HdivField)
+        FunctionSpace(mesh, type, Lagrange)
+    end
+    test_partitioned_against_serial(
+        ranks, dir, "topology_strip.g", Poisson((X, _) -> X[1]), V -> ScalarFunction(V, "u"),
+        [DirichletBC("u", (_, _) -> 0.; nodeset_name = "left")]
+    )
+    return nothing
+end
+
 function test_partitioned_arrays_ext(distribute)
     Sys.iswindows() && return nothing
     num_ranks = 4
@@ -454,6 +830,45 @@ function test_partitioned_arrays_ext(distribute)
     _write_quad9_mesh(ranks, dir)
     @testset "Block assembler, inplace = $inplace" for inplace in (false, true)
         test_partitioned_block_assembler(ranks, dir, inplace)
+    end
+
+    @testset "Topology" begin
+        _write_topology_meshes(ranks, dir)
+        for name in ("hex", "tet", "tri", "strip")
+            test_partitioned_topology(ranks, dir, "topology_$name.g")
+        end
+        test_partitioned_topology(ranks, dir, "multi_block_mesh_quad4_tri3.g")
+        test_partitioned_empty_block(ranks, dir)
+    end
+
+    @testset "Dirichlet BCs on side sets" begin
+        test_partitioned_sideset_dirichlet(ranks, dir)
+    end
+
+    @testset "Dirichlet BCs on blocks" begin
+        test_partitioned_block_dirichlet(ranks, dir)
+    end
+
+    @testset "Hdiv dofs" begin
+        for name in ("hex", "tet", "tri")
+            for sset_names in (["left", "top"], ["left", "interior_1"], ["interior_2"])
+                test_partitioned_hdiv_dofs(ranks, dir, "topology_$name.g", sset_names)
+            end
+        end
+        test_partitioned_hdiv_dofs(ranks, dir, "topology_strip.g", ["left", "right", "top"])
+    end
+
+    @testset "Hdiv solve, inplace = $inplace" for inplace in (false, true)
+        for name in ("tri", "strip")
+            test_partitioned_hdiv_solve(ranks, dir, "topology_$name.g"; inplace = inplace)
+        end
+        inplace || test_partitioned_hdiv_interior_bcs(ranks, dir)
+    end
+
+    @testset "Mixed Poisson" begin
+        for name in ("tri", "strip")
+            test_partitioned_mixed_poisson(ranks, dir, "topology_$name.g")
+        end
     end
 
     @testset "PeriodicBCs are rejected" begin

@@ -191,7 +191,7 @@ function _have_same_elements(fspace_1, fspace_2)
     size(X_1, 1) == size(X_2, 1) || return false
     scale = maximum(abs, X_1.data; init = 0.0)
     for b in 1:num_blocks(fspace_1)
-        conns_1, conns_2 = connectivity(fspace_1, b), connectivity(fspace_2, b)
+        conns_1, conns_2 = coordinate_connectivity(fspace_1, b), coordinate_connectivity(fspace_2, b)
         for e in axes(conns_1, 2), n in 1:min(size(conns_1, 1), size(conns_2, 1)), d in axes(X_1, 1)
             isapprox(X_1[d, conns_1[n, e]], X_2[d, conns_2[n, e]]; atol = 1e-8 * scale) || return false
         end
@@ -201,7 +201,7 @@ end
 
 # the kernels use the coloring of the first field for all of them
 function _is_valid_coloring(fspace_1, fspace_2)
-    last_color = zeros(Int, size(coordinates(fspace_2), 2))
+    last_color = zeros(Int, num_entities(fspace_2))
     for color in 1:num_colors(fspace_1), b in 1:num_blocks(fspace_1)
         conns = connectivity(fspace_2, b)
         for e in get_elements_by_color(fspace_1, b, color), n in axes(conns, 1)
@@ -379,24 +379,34 @@ end
 #######################################################################
 const FunctionSpaces = Tuple{FunctionSpace, Vararg{FunctionSpace}}
 const ReferenceFEs = Tuple{ReferenceFE, Vararg{ReferenceFE}}
-const Connectivities = Tuple{Connectivity, Vararg{Connectivity}}
 
-connectivity(fspaces::FunctionSpaces) = map(connectivity, fspaces)
 num_colors(fspaces::FunctionSpaces) = num_colors(first(fspaces))
 
 @inline _vector_block_storage(storage::BlockField, pattern, b::Int) = storage
 
-@inline _connectivity_data(conns::Connectivities) = map(_connectivity_data, conns)
-block_offset(conns::Connectivities, b) = map(c -> block_offset(c, b), conns)
-foreach_element(f, conns::Connectivities, block_id; kwargs...) =
-    foreach_element(f, first(conns), block_id; kwargs...)
+# the dofs, nodes and signs of each field
+function _element_connectivities(fspaces::FunctionSpaces, b::Int)
+    conns = map(f -> _element_connectivities(f, b), fspaces)
+    return map(c -> c[1], conns), map(c -> c[2], conns), map(c -> c[3], conns)
+end
+foreach_element(f, fspaces::FunctionSpaces, b::Int; kwargs...) = foreach_element(f, first(fspaces), b; kwargs...)
 
-@inline function connectivity(ref_fes::ReferenceFEs, conns::Tuple, e::Int, offsets::Tuple)
-    return map((r, c, o) -> connectivity(r, c, e, o), ref_fes, conns, offsets)
+@inline function _element_connectivity(ref_fes::ReferenceFEs, dofs::Tuple, nodes::Tuple, signs::Tuple, e::Int)
+    conns = map((r, d, n, s) -> _element_connectivity(r, d, n, s, e), ref_fes, dofs, nodes, signs)
+    return map(c -> c[1], conns), map(c -> c[2], conns), map(c -> c[3], conns)
 end
 
-@inline function element_level_fields(ref_fes::ReferenceFEs, conns, fields::Vararg{Tuple, N}) where N
-    return map(U -> map(_element_level_fields_flat, U, ref_fes, conns), fields)
+@inline function element_level_fields(
+    ref_fes::ReferenceFEs, dofs_e::Tuple, nodes_e::Tuple, signs_e::Tuple, X::Tuple, fields::Vararg{Tuple, N}
+) where N
+    x_el = map(_element_coordinates, X, nodes_e)
+    return (x_el, map(U -> map(_element_values, U, ref_fes, dofs_e, signs_e), fields)...)
+end
+
+# the block of rows i and columns j has the signs of field i on its rows and of field j on its columns
+@inline _signed_value(::AssembledVector, R_el::Tuple, signs::Tuple) = map(_signed, R_el, signs)
+@inline function _signed_value(::AssembledMatrix, K_el::Tuple, signs::Tuple)
+    return map((K_i, s_i) -> map((K_ij, s_j) -> _signed(K_ij, s_i, s_j), K_i, signs), K_el, signs)
 end
 
 @inline _num_quadrature_points(ref_fes::ReferenceFEs) = num_cell_quadrature_points(first(ref_fes))
@@ -457,15 +467,15 @@ end
 end
 
 @inline function _element_storage(
-    type::AssembledVector, storage::BlockField, ref_fes::ReferenceFEs, U::Tuple, conns::Tuple, e
+    type::AssembledVector, storage::BlockField, ref_fes::ReferenceFEs, U::Tuple, dofs_e::Tuple, signs_e::Tuple, e
 )
-    return map((s, r, u, c) -> _element_storage(type, s, r, u, c, e), storage.fields, ref_fes, U, conns)
+    return map((s, r, u, d, g) -> _element_storage(type, s, r, u, d, g, e), storage.fields, ref_fes, U, dofs_e, signs_e)
 end
 @inline function _element_storage(
-    ::AssembledMatrix, storage::Tuple, ref_fes::ReferenceFEs, U::Tuple, conns::Tuple, e
+    ::AssembledMatrix, storage::Tuple, ref_fes::ReferenceFEs, U::Tuple, dofs_e::Tuple, signs_e::Tuple, e
 )
     n_dofs = map((r, u) -> Val(ReferenceFiniteElements.num_cell_dofs(r) * num_fields(u)), ref_fes, U)
-    return map(storage, n_dofs) do s_i, m
-        map((s, n) -> ElementMatrix(s, m, n, e), s_i, n_dofs)
+    return map(storage, n_dofs, signs_e) do s_i, m, g_i
+        map((s, n, g_j) -> ElementMatrix(s, m, n, e, g_i, g_j), s_i, n_dofs, signs_e)
     end
 end

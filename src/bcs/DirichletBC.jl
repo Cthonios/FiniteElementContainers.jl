@@ -5,6 +5,9 @@ $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
 User facing API to define a ```DirichletBC```.
+
+`func(x, t)` is the value of the field. For an `HdivField` it is the component of
+the field along the outward normal of the sides in `sideset_name`.
 """
 struct DirichletBC{F} <: AbstractDirichletBC{F}
   func::F
@@ -45,6 +48,10 @@ $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
 Internal implementation of dirichlet BCs
+
+On Hdiv fields there are two `nodes` for each dof, the ends of its edge, and `signs`
+is `1` where the positive direction of the dof is out of the element. Otherwise
+there is one node for each dof and `signs` is empty.
 """
 struct DirichletBCContainer{
   IV <: AbstractArray{<:Integer, 1},
@@ -52,6 +59,7 @@ struct DirichletBCContainer{
 } <: AbstractBCContainer{IV, RV}
   dofs::IV
   nodes::IV
+  signs::IV
   vals::RV
   vals_dot::RV
   vals_dot_dot::RV
@@ -62,38 +70,44 @@ struct DirichletBCContainer{
   $(TYPEDFIELDS)
   """
   function DirichletBCContainer(mesh, dof::DofManager, dbc::DirichletBC)
-    dof_index = _dof_index_from_var_name(dof, dbc.var_name)
-    all_dofs = reshape(1:length(dof), size(dof))
+    if _field_type(function_space(dof)) == H1Field || _field_type(function_space(dof)) == L2Field
+      _check_nodal_dofs(function_space(dof), "Dirichlet BCs are")
+      dof_index = _dof_index_from_var_name(dof, dbc.var_name)
+      all_dofs = reshape(1:length(dof), size(dof))
 
-    if dbc.block_name !== nothing
-      conns = mesh.element_conns[dbc.block_name]
-      nodes = sort(unique(conns))
-    elseif dbc.nset_name !== nothing
-      nodes = mesh.nodeset_nodes[dbc.nset_name]
-    elseif dbc.sset_name !== nothing
-      nodes = mesh.sideset_nodes[dbc.sset_name]
+      if dbc.block_name !== nothing
+        nodes = _block_nodes(mesh, dbc.block_name)
+      elseif dbc.nset_name !== nothing
+        nodes = mesh.nodeset_nodes[dbc.nset_name]
+      elseif dbc.sset_name !== nothing
+        nodes = mesh.sideset_nodes[dbc.sset_name]
+      end
+
+      # gather dofs associated with nodes
+      dofs = all_dofs[dof_index, nodes]
+
+      # sort nodes and dofs for dirichlet bc
+      dof_perm = _unique_sort_perm(dofs)
+      dofs = dofs[dof_perm]
+      nodes = nodes[dof_perm]
+
+      vals = zeros(length(nodes))
+      vals_dot = zeros(length(nodes))
+      vals_dot_dot = zeros(length(nodes))
+      return DirichletBCContainer(dofs, nodes, similar(dofs, 0), vals, vals_dot, vals_dot_dot)
+    elseif _field_type(function_space(dof)) == HdivField
+      return _hdiv_dirichlet_container(mesh, dof, dbc)
+    else
+      @assert false "Unsupported space type."
     end
-
-    # gather dofs associated with nodes
-    dofs = all_dofs[dof_index, nodes]
-
-    # sort nodes and dofs for dirichlet bc
-    dof_perm = _unique_sort_perm(dofs)
-    dofs = dofs[dof_perm]
-    nodes = nodes[dof_perm]
-
-    vals = zeros(length(nodes))
-    vals_dot = zeros(length(nodes))
-    vals_dot_dot = zeros(length(nodes))
-    return DirichletBCContainer(dofs, nodes, vals, vals_dot, vals_dot_dot)
   end
 
-  function DirichletBCContainer(dofs, nodes, vals, vals_dot, vals_dot_dot)
-    new{typeof(dofs), typeof(vals)}(dofs, nodes, vals, vals_dot, vals_dot_dot)
+  function DirichletBCContainer(dofs, nodes, signs, vals, vals_dot, vals_dot_dot)
+    new{typeof(dofs), typeof(vals)}(dofs, nodes, signs, vals, vals_dot, vals_dot_dot)
   end
 
   function DirichletBCContainer{IV, RV}() where {IV, RV}
-    new{IV, RV}(Int[], Int[], Float64[], Float64[], Float64[])
+    new{IV, RV}(Int[], Int[], Int[], Float64[], Float64[], Float64[])
   end
 end
 
@@ -103,43 +117,70 @@ function Base.show(io::IO, bc::DirichletBCContainer)
   println(io, "  Number of active nodes    = $(length(bc.nodes))")
 end
 
+# separate function, since closures box captured variables that are reassigned anywhere in a function, which breaks --trim
+function _hdiv_dirichlet_container(mesh, dof, dbc)
+  fspace = function_space(dof)
+  _check_2d_facets(fspace)
+  dbc.sset_name === nothing && throw(ArgumentError("Dirichlet BCs on Hdiv fields require a sideset_name"))
+  dof_index = _dof_index_from_var_name(dof, dbc.var_name)
+  all_dofs = LinearIndices(size(dof))
+  dofs, nodes, signs = Int[], Int[], Int[]
+  _foreach_side(mesh, dbc.sset_name) do b, e, side
+    facet, sign, n_1, n_2 = _element_facet(fspace, b, e, side)
+    push!(dofs, all_dofs[dof_index, facet])
+    append!(nodes, (n_1, n_2))
+    push!(signs, sign)
+  end
+  sorted_dofs, sorted_nodes, sorted_signs = _sort_unique_dofs(dofs, nodes, signs)
+  vals = zeros(length(sorted_dofs))
+  return DirichletBCContainer(sorted_dofs, sorted_nodes, sorted_signs, vals, copy(vals), copy(vals))
+end
+
+function _sort_unique_dofs(dofs, nodes, signs)
+  perm = _unique_sort_perm(dofs)
+  # nodes per dof
+  N = isempty(dofs) ? 1 : length(nodes) ÷ length(dofs)
+  nodes = vec(reshape(nodes, N, :)[:, perm])
+  return dofs[perm], nodes, isempty(signs) ? signs : signs[perm]
+end
+
 # this will break whatever is in vals and zero things out
 function fuse_bcs(sort_and_unique::Bool, bc1::DirichletBCContainer, args...)
   dofs = bc1.dofs
   nodes = bc1.nodes
+  signs = bc1.signs
   for bc2 in args
     append!(dofs, bc2.dofs)
     append!(nodes, bc2.nodes)
+    append!(signs, bc2.signs)
   end
 
   if sort_and_unique
-    perm = _unique_sort_perm(dofs)
-    dofs = dofs[perm]
-    nodes = nodes[perm]
+    dofs, nodes, signs = _sort_unique_dofs(dofs, nodes, signs)
   end
 
   vals = zeros(eltype(bc1.vals), length(dofs))
   vals_dot = zeros(eltype(bc1.vals_dot), length(dofs))
   vals_dot_dot = zeros(eltype(bc1.vals_dot_dot), length(dofs))
-  return DirichletBCContainer(dofs, nodes, vals, vals_dot, vals_dot_dot)
+  return DirichletBCContainer(dofs, nodes, signs, vals, vals_dot, vals_dot_dot)
 end
 
 function _fuse_bcs(sort_and_unique::Bool, bc1::DirichletBCContainer, bc2::DirichletBCContainer)
   dofs = bc1.dofs
   nodes = bc1.nodes
+  signs = bc1.signs
   append!(dofs, bc2.dofs)
   append!(nodes, bc2.nodes)
+  append!(signs, bc2.signs)
 
   if sort_and_unique
-    perm = _unique_sort_perm(dofs)
-    dofs = dofs[perm]
-    nodes = nodes[perm]
+    dofs, nodes, signs = _sort_unique_dofs(dofs, nodes, signs)
   end
 
   vals = zeros(eltype(bc1.vals), length(dofs))
   vals_dot = zeros(eltype(bc1.vals_dot), length(dofs))
   vals_dot_dot = zeros(eltype(bc1.vals_dot_dot), length(dofs))
-  return DirichletBCContainer(dofs, nodes, vals, vals_dot, vals_dot_dot)
+  return DirichletBCContainer(dofs, nodes, signs, vals, vals_dot, vals_dot_dot)
 end
 
 struct DirichletBCFunction{F1, F2, F3} <: AbstractBCFunction{F1}
@@ -189,6 +230,21 @@ $(TYPEDSIGNATURES)
 """
 function _update_bc_values!(bc::DirichletBCContainer, func::DirichletBCFunction, X, t, bc_length::Int, offset::Int)
   backend = KA.get_backend(bc)
+
+  # specialization for Hdiv spaces
+  if !isempty(bc.signs)
+    # _update_flux_bc_values!(bc, func, X, t, bc_length, offset)
+    fec_foreach(1:bc_length, KA.get_backend(bc)) do n
+      i = n + offset
+      a, b, sign = bc.nodes[2 * i - 1], bc.nodes[2 * i], bc.signs[i]
+      bc.vals[i] = sign * _integrate_edge((x, _) -> func.func(x, t), X, a, b)
+      bc.vals_dot[i] = sign * _integrate_edge((x, _) -> func.func_dot(x, t), X, a, b)
+      bc.vals_dot_dot[i] = sign * _integrate_edge((x, _) -> func.func_dot_dot(x, t), X, a, b)
+    end
+    return nothing
+  end
+
+  # H1 spaces
   fec_foreach(1:bc_length, backend) do n
     ND = num_fields(X)
     index = n + offset
@@ -216,8 +272,7 @@ end
 # `F = ScalarExpressionFunction{T, W}` the derivatives are flattened to the same
 # width `W` (the trim-safe path); for an `F` without a fixed width, such as
 # `ScalarExpressionFunction{T}`, the width is chosen for each derivative.
-_differentiate_as(::Type{Expressions.ScalarExpressionFunction{T, W}}, f, var_idx) where {T, W} =
-  Expressions.differentiate(f, var_idx, Val(W))
+_differentiate_as(::Type{Expressions.ScalarExpressionFunction{T, W}}, f, var_idx) where {T, W} = Expressions.differentiate(f, var_idx, Val(W))
 _differentiate_as(::Type, f, var_idx) = Expressions.differentiate(f, var_idx)
 
 struct DirichletBCs{
@@ -305,8 +360,7 @@ struct DirichletBCs{
       t_idx        = Int(bc.func.num_vars)        # convention: t is last
       func_dot     = _differentiate_as(F, bc.func, t_idx)
       func_dot_dot = _differentiate_as(F, func_dot, t_idx)
-      push!(bc_funcs,
-            DirichletBCFunction{F, F, F}(bc.func, func_dot, func_dot_dot))
+      push!(bc_funcs, DirichletBCFunction{F, F, F}(bc.func, func_dot, func_dot_dot))
     end
 
     bc_caches = DirichletBCContainer.((mesh,), (dof,), bcs_input)
@@ -332,7 +386,6 @@ struct DirichletBCs{
       push!(bc_cache, temp_cache)
       push!(bc_funcs, func)
     end
-
 
     # get all lengths for indexing purposes later
     bc_lengths = map(x -> length(x.dofs), bc_cache)
@@ -384,6 +437,28 @@ function dirichlet_dofs(bcs::DirichletBCs)
   return unique(sort(bcs.bc_cache.dofs))
 end
 
+"""
+$(TYPEDSIGNATURES)
+Sorted dofs of `dof` constrained by `dbcs`. For Hdiv fields these are the dofs of
+the facets in the side sets of `dbcs`, other sets are not supported.
+"""
+function dirichlet_dofs(mesh::AbstractMesh, dof::DofManager, dbcs::AbstractVector{<:DirichletBC})
+  if _field_type(function_space(dof)) != HdivField
+    return dirichlet_dofs(DirichletBCs(mesh, dof, dbcs))
+  end
+
+  all_dofs = LinearIndices(size(dof))
+  dofs = Int[]
+  for dbc in dbcs
+    dbc.sset_name === nothing && throw(ArgumentError(
+      "Dirichlet BCs on Hdiv fields require a sideset_name"
+    ))
+    dof_index = _dof_index_from_var_name(dof, dbc.var_name)
+    append!(dofs, all_dofs[dof_index, _sideset_facets(mesh, function_space(dof), dbc.sset_name)])
+  end
+  return sort!(unique!(dofs))
+end
+
 function update_bc_values!(bcs::DirichletBCs, X, t)
   offset = 0
   for n in axes(bcs.bc_funcs, 1)
@@ -396,31 +471,34 @@ function update_bc_values!(bcs::DirichletBCs, X, t)
 end
 
 function update_field_dirichlet_bcs!(U, bcs::DirichletBCs)
+  U_k = _kernel_field(U)
   cache = bcs.bc_cache
   fec_foreach(cache.dofs) do I
     dof = cache.dofs[I]
-    U[dof] = cache.vals[I]
+    U_k[dof] = cache.vals[I]
   end
   return nothing
 end
 
 function update_field_dirichlet_bcs!(U, V, bcs::DirichletBCs)
+  U_k, V_k = _kernel_field(U), _kernel_field(V)
   cache = bcs.bc_cache
   fec_foreach(cache.dofs) do I
     dof = cache.dofs[I]
-    U[dof] = cache.vals[I]
-    V[dof] = cache.vals_dot[I]
+    U_k[dof] = cache.vals[I]
+    V_k[dof] = cache.vals_dot[I]
   end
   return nothing
 end
 
 function update_field_dirichlet_bcs!(U, V, A, bcs::DirichletBCs)
+  U_k, V_k, A_k = _kernel_field(U), _kernel_field(V), _kernel_field(A)
   cache = bcs.bc_cache
   fec_foreach(cache.dofs) do I
     dof = cache.dofs[I]
-    U[dof] = cache.vals[I]
-    V[dof] = cache.vals_dot[I]
-    A[dof] = cache.vals_dot_dot[I]
+    U_k[dof] = cache.vals[I]
+    V_k[dof] = cache.vals_dot[I]
+    A_k[dof] = cache.vals_dot_dot[I]
   end
   return nothing
 end

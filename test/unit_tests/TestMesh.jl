@@ -258,11 +258,140 @@ function test_bad_mesh_file_type()
   @test_throws ErrorException UnstructuredMesh(file_name)
 end
 
-function test_mesh_topology()
-  file_name = "mesh/square_quad_mesh.g"
-  mesh = UnstructuredMesh(file_name)
+# signed measure of a side along the direction of the entity, the normal of a
+# face or an edge in 2D
+function _topology_normal(X, v)
+  x = [X[:, n] for n in v]
+  if length(first(x)) == 2
+    t = x[2] - x[1]
+    return [t[2], -t[1]]
+  end
+  return cross(x[2] - x[1], x[end] - x[1])
+end
+
+function test_mesh_topology(mesh, num_edges, num_facets, num_boundary)
   topology = FEC.MeshTopology(mesh)
-  # TODO need actual tests beyond just constructing this.
+  (; edges, facets) = topology
+  X = mesh.nodal_coords
+  ND = size(X, 1)
+  @test length(edges) == num_edges
+  @test length(facets) == num_facets
+  @test (edges === facets) == (ND == 2)
+  @test length(FEC.boundary_facets(topology)) == num_boundary
+  @test all(entities -> allunique(sort.(entities.vertices)), (edges, facets))
+
+  # the direction only depends on the global ids
+  ids = mesh.node_id_map
+  @test all(v -> ids[v[1]] < ids[v[2]], edges.vertices)
+  @test all(v -> argmin(ids[v]) == 1 && (length(v) == 2 || ids[v[2]] < ids[v[end]]), facets.vertices)
+
+  signs = zeros(Int, length(facets))
+  correct = true
+  for (b, conn) in enumerate(FEC.block_conns(mesh))
+    el = FEC._topology_element(mesh.element_types[block_names(mesh)[b]])
+    n_vertices = ReferenceFiniteElements.num_vertices_per_cell(el)
+    sides = ND == 2 ? edge_vertices(el) : face_vertices(el)
+    for e in axes(conn, 2)
+      center = sum(X[:, n] for n in conn[1:n_vertices, e]) / n_vertices
+      for (k, (i, j)) in enumerate(eachcol(edge_vertices(el)))
+        v = edges.vertices[edges.elem_to_entities[b][k, e]]
+        s = edges.orientations[b][k, e]
+        correct &= conn[[i, j], e] == (s == 1 ? v : reverse(v))
+      end
+      for k in axes(sides, 2)
+        f = facets.elem_to_entities[b][k, e]
+        s = facets.orientations[b][k, e]
+        v = facets.vertices[f]
+        correct &= issetequal(v, conn[sides[:, k], e])
+        correct &= (b, e, k) in topology.facet_to_elem[f]
+        # outward
+        correct &= s * dot(_topology_normal(X, v), sum(X[:, n] for n in v) / length(v) - center) > 0
+        signs[f] += s
+      end
+    end
+  end
+  @test correct
+  # the two elements of an interior facet see it from opposite sides
+  @test all(signs[f] == 0 for f in eachindex(signs) if length(topology.facet_to_elem[f]) == 2)
+  @test all(abs(signs[f]) == 1 for f in FEC.boundary_facets(topology))
+
+  # the sides of side sets index the facets
+  columns = Dict(
+    id => (b, e) for (b, m) in enumerate(FEC.block_id_maps(mesh)) for (e, id) in enumerate(m)
+  )
+  for (name, sides) in mesh.sideset_sides
+    side_nodes = reshape(mesh.sideset_side_nodes[name], :, length(sides))
+    @test all(eachindex(sides)) do i
+      b, e = columns[mesh.sideset_elems[name][i]]
+      issubset(facets.vertices[facets.elem_to_entities[b][sides[i], e]], side_nodes[:, i])
+    end
+  end
+end
+
+# Euler characteristic of a box, V - E + F (- C) = 1
+function test_mesh_topology_euler(mesh)
+  topology = FEC.MeshTopology(mesh)
+  vertices = unique(reduce(vcat, topology.edges.vertices))
+  n_elems = sum(conn -> size(conn, 2), FEC.block_conns(mesh))
+  if size(mesh.nodal_coords, 1) == 2
+    @test length(vertices) - length(topology.edges) + n_elems == 1
+  else
+    @test length(vertices) - length(topology.edges) + length(topology.facets) - n_elems == 1
+  end
+end
+
+function test_mesh_topology()
+  # 2 x 3 (x 4) cells
+  quad = StructuredMesh("quad", (0., 0.), (1., 1.), (3, 4))
+  tri = StructuredMesh("tri", (0., 0.), (1., 1.), (3, 4))
+  hex = StructuredMesh("hex", (0., 0., 0.), (1., 1., 1.), (3, 4, 5))
+  tet = StructuredMesh("tet", (0., 0., 0.), (1., 1., 1.), (3, 4, 5))
+  test_mesh_topology(quad, 17, 17, 10)
+  test_mesh_topology(tri, 23, 23, 10)
+  test_mesh_topology(hex, 133, 98, 52)
+  test_mesh_topology(tet, 133 + 98 + 24, 2 * 98 + 6 * 24, 104)
+
+  for mesh in (quad, tri, hex, tet)
+    test_mesh_topology_euler(mesh)
+    # ids that are not ascending, as on the ranks of a decomposed mesh
+    n = length(mesh.node_id_map)
+    mesh.node_id_map .= [mod(7 * i, 101) for i in 1:n]
+    topology = FEC.MeshTopology(mesh)
+    test_mesh_topology(
+      mesh, length(topology.edges), length(topology.facets), length(FEC.boundary_facets(topology))
+    )
+  end
+
+  for file_name in (
+    "mesh/square_quad_mesh.g", "mesh/multi_block_mesh_quad4_tri3.g",
+    "gmsh/square_meshed_with_tris.msh", "gmsh/quad9.geo", "gmsh/cube_tet10.geo"
+  )
+    mesh = UnstructuredMesh(file_name)
+    topology = FEC.MeshTopology(mesh)
+    test_mesh_topology(
+      mesh, length(topology.edges), length(topology.facets), length(FEC.boundary_facets(topology))
+    )
+    occursin("multi", file_name) || test_mesh_topology_euler(mesh)
+  end
+
+  # blocks are in block order, also in the function space
+  mktempdir() do dir
+    mesh = UnstructuredMesh(write_three_block_mesh(joinpath(dir, "three_block.g")))
+    test_mesh_topology(mesh, 19, 19, 14)
+    facets = FEC.MeshTopology(mesh).facets
+    @test map(x -> size(x, 2), facets.elem_to_entities) == BLOCK_SIZES
+    V = FunctionSpace(mesh, HdivField, Lagrange)
+    for (b, name) in enumerate(BLOCK_NAMES)
+      @test coordinate_connectivity(V, b) == mesh.element_conns[name]
+      @test connectivity(V, b) == facets.elem_to_entities[b]
+      @test connectivity(V.dof_signs, b) == facets.orientations[b]
+    end
+
+    mesh.element_types["b2"] = "HEX8"
+    @test_throws ArgumentError FEC.MeshTopology(mesh)
+    mesh.element_types["b2"] = "WEDGE"
+    @test_throws ArgumentError FEC.MeshTopology(mesh)
+  end
 end
 
 function test_mesh_coloring()
