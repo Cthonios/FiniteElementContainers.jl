@@ -56,7 +56,6 @@ function assemble_matrix!(
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
   return_type = AssembledMatrix()
-  conns = connectivity(fspace)
   foreach_block(fspace, p) do physics, ref_fe, b
     if use_inplace_methods
       _assemble_block!(
@@ -66,7 +65,7 @@ function assemble_matrix!(
         physics,
         t, dt,
         p.properties, p.state_old, p.state_new,
-        conns, ref_fe, X, U, U_old;
+        fspace, ref_fe, X, U, U_old;
         gpu_block_size = ASSEMBLE_MATRIX_GPU_BLOCK_SIZE
       )
     else
@@ -77,7 +76,7 @@ function assemble_matrix!(
         physics,
         t, dt,
         p.properties, p.state_old, p.state_new,
-        conns, ref_fe, X, U, U_old, 
+        fspace, ref_fe, X, U, U_old, 
         return_type;
         gpu_block_size = ASSEMBLE_MATRIX_GPU_BLOCK_SIZE
       )

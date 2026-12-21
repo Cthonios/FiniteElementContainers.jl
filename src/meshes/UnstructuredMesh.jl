@@ -26,6 +26,27 @@ struct UnstructuredMesh{
   sideset_nodes::Dict{String, Vector{IT}}
   sideset_sides::Dict{String, Vector{IT}}
   sideset_side_nodes::Dict{String, Matrix{IT}}
+  # nodes on one rank of a decomposed mesh whose elements of a block are on other ranks
+  ghost_block_nodes::Dict{String, Vector{IT}}
+end
+
+function UnstructuredMesh(
+  mesh_obj, nodal_coords, el_block_names, el_block_names_map, el_types, el_conns,
+  el_id_map, el_id_maps, n_id_map::Vector{IT}, nset_names, nset_nodes,
+  sset_names, sset_elems, sset_nodes, sset_sides, sset_side_nodes
+) where IT <: Integer
+  return UnstructuredMesh(
+    mesh_obj, nodal_coords, el_block_names, el_block_names_map, el_types, el_conns,
+    el_id_map, el_id_maps, n_id_map, nset_names, nset_nodes,
+    sset_names, sset_elems, sset_nodes, sset_sides, sset_side_nodes,
+    Dict{String, Vector{IT}}()
+  )
+end
+
+function _block_nodes(mesh::UnstructuredMesh, name::String)
+  nodes = unique(mesh.element_conns[name])
+  haskey(mesh.ghost_block_nodes, name) && union!(nodes, mesh.ghost_block_nodes[name])
+  return sort!(nodes)
 end
 
 """
@@ -171,7 +192,10 @@ function linear_mesh(mesh::UnstructuredMesh)
     Dict(name => keep_vertices(ids) for (name, ids) in mesh.nodeset_nodes),
     mesh.sideset_names, mesh.sideset_elems,
     Dict(name => keep_vertices(ids) for (name, ids) in mesh.sideset_nodes),
-    mesh.sideset_sides, side_nodes
+    mesh.sideset_sides, side_nodes,
+    typeof(mesh.ghost_block_nodes)(
+      name => keep_vertices(ids) for (name, ids) in mesh.ghost_block_nodes
+    )
   )
 end
 

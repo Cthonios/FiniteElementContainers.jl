@@ -68,8 +68,79 @@ end
 #   @test FiniteElementContainers.num_bcs(dof) == 5
 # end
 
+# one dof per facet and component
+function test_dof_hdiv(mesh, sset_names)
+  topology = FEC.MeshTopology(mesh)
+  NF = length(topology.facets)
+  V = FunctionSpace(mesh, HdivField, Lagrange)
+  @test num_entities(V) == NF
+  for u in (ScalarFunction(V, "flux"), VectorFunction(V, "flux"))
+    ND = num_fields(u)
+    dof = DofManager(u)
+    @test size(dof) == (ND, NF)
+    U = create_field(dof)
+    @test U isa HdivField
+    @test size(U) == (ND, NF)
+
+    # all sides of the side sets are on the boundary of these meshes
+    var_name = last(names(u))
+    dbcs = [DirichletBC(var_name, (x, t) -> 0.; sideset_name = name) for name in sset_names]
+    ddofs = dirichlet_dofs(mesh, dof, dbcs)
+    @test issorted(ddofs) && allunique(ddofs)
+    @test length(ddofs) == sum(name -> length(mesh.sideset_sides[name]), sset_names)
+    @test all(==(ND), mod1.(ddofs, ND))
+    facets = cld.(ddofs, ND)
+    @test issubset(facets, FEC.boundary_facets(topology))
+    nodes = reduce(union, [mesh.sideset_nodes[name] for name in sset_names])
+    @test all(f -> issubset(topology.facets.vertices[f], nodes), facets)
+
+    update_dofs!(dof, ddofs, Int[], Int[])
+    @test size(dof) == (ND, NF)
+    Uu = create_unknowns(dof)
+    @test length(Uu) == ND * NF - length(ddofs)
+    Uu .= eachindex(Uu)
+    update_field_unknowns!(U, dof, Uu)
+    @test U.data[dof.unknown_dofs] == Uu
+    @test all(iszero, U.data[ddofs])
+  end
+
+  # what would use the nodes instead of the facets
+  u = ScalarFunction(V, "flux")
+  dof = DofManager(u)
+  func(x, t) = 0.
+  name = first(sset_names)
+  @test_throws ArgumentError dirichlet_dofs(mesh, dof, [DirichletBC("flux", func; nodeset_name = name)])
+  @test_throws ArgumentError BCBookKeeping(mesh, dof, "flux"; sideset_name = name)
+  # there are no Raviart-Thomas elements in this space
+  @test_throws ArgumentError SparseMatrixAssembler(u)
+  @test_throws ArgumentError FEC.MatrixFreeAssembler(dof)
+end
+
+function test_dof_hdiv()
+  for type in ("quad", "tri")
+    mesh = StructuredMesh(type, (0., 0.), (1., 1.), (4, 5))
+    test_dof_hdiv(mesh, ["left", "top"])
+  end
+  for type in ("hex", "tet")
+    mesh = StructuredMesh(type, (0., 0., 0.), (1., 1., 1.), (4, 5, 3))
+    test_dof_hdiv(mesh, ["left", "top", "front"])
+  end
+  # several blocks with elements numbered across the blocks
+  mktempdir() do dir
+    mesh = UnstructuredMesh(write_three_block_mesh(joinpath(dir, "three_block.g")))
+    test_dof_hdiv(mesh, ["b3_right", "b2_bottom", "b3_top"])
+  end
+
+  # nodal fields are unchanged
+  mesh = StructuredMesh("quad", (0., 0.), (1., 1.), (4, 5))
+  dof = DofManager(ScalarFunction(FunctionSpace(mesh, H1Field, Lagrange), "u"))
+  bcs = [DirichletBC("u", (x, t) -> 0.; nodeset_name = "left")]
+  @test dirichlet_dofs(mesh, dof, bcs) == sort(mesh.nodeset_nodes["left"])
+end
+
 @testset "DofManager" begin
   fspace = _dof_manager_helper()
   test_dof_constructors(fspace)
   test_dof_methods(fspace)
+  test_dof_hdiv()
 end

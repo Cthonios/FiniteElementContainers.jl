@@ -94,7 +94,7 @@ function NodalColoring(
   # number of nodes = largest node index referenced by any connectivity
   n_nodes = 0
   for name in block_names
-    n_nodes = max(n_nodes, Int(maximum(mesh.element_conns[name])))
+    n_nodes = max(n_nodes, Int(maximum(mesh.element_conns[name]; init = 0)))
   end
 
   node_masks = zeros(UInt64, n_nodes)
@@ -156,7 +156,7 @@ end
 function validate_coloring(mesh::AbstractMesh, mc::NodalColoring; verbose::Bool = false)
   n_nodes = 0
   for name in mesh.element_block_names
-    n_nodes = max(n_nodes, Int(maximum(mesh.element_conns[name])))
+    n_nodes = max(n_nodes, Int(maximum(mesh.element_conns[name]; init = 0)))
   end
 
   # touched[n] = true if node n has been used by an element of the color

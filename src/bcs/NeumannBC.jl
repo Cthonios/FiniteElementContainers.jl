@@ -3,6 +3,10 @@ $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
 User facing API to define a ```NeumannBC````.
+
+```∫ v ⋅ func(x, t) dA``` is added to the residual. For an `HdivField` this is
+```∫ (v ⋅ n) func(x, t) dA``` with the outward normal `n`, e.g. the pressure on the
+boundary in Darcy flow. `func` returns an `SVector` with one entry per field.
 """
 struct NeumannBC{F} <: AbstractBC{F}
   func::F
@@ -61,6 +65,22 @@ function _update_bc_values!(vals, func, ref_fe, conns, sides, X, t)
   end
 end
 
+function _update_bc_values!(::FunctionSpace, b, cache::NeumannBCContainer, func, ref_fe, X, t)
+  return _update_bc_values!(cache.vals, func, ref_fe, cache.element_conns.data, cache.sides, X, t)
+end
+
+function _update_bc_values!(fspace::FunctionSpace{B, HdivField}, b, cache::NeumannBCContainer, func, ref_fe, X, t) where B
+  _, nodes, _ = _element_connectivities(fspace, b)
+  (; elements, sides, vals) = cache
+  fec_foraxes(vals, 2) do e
+    X_el = _element_coordinates_matrix(X, _element_nodes(ref_fe, nodes, nothing, elements[e]))
+    for q in 1:num_surface_quadrature_points(ref_fe)
+      interps = ReferenceFiniteElements.MappedHdivSurfaceInterpolants(ref_fe, X_el, q, sides[e])
+      vals[q, e] = func(interps.X_q, t)
+    end
+  end
+end
+
 struct NeumannBCFunction{F} <: AbstractBCFunction{F}
   func::F
 end
@@ -97,6 +117,7 @@ struct NeumannBCs{
     if length(neumann_bcs) == 0
       return NeumannBCs(bc_caches, NeumannBCFunction{F}[], Int[], String[])
     end
+    _field_type(function_space(dof)) == L2Field && _check_nodal_dofs(function_space(dof), "Neumann BCs are")
 
     bc_funcs = map(bc -> NeumannBCFunction{F}(bc.func), neumann_bcs)
     block_ids = Int[]
@@ -123,8 +144,9 @@ struct NeumannBCs{
 end
 
 function update_bc_values!(bcs::NeumannBCs, assembler, X, t)
-  _foreach_weakly_enforced_bc(bcs, function_space(assembler.dof)) do ref_fe, _, cache, func
-    _update_bc_values!(cache.vals, func, ref_fe, cache.element_conns.data, cache.sides, X, t)
+  fspace = function_space(assembler.dof)
+  _foreach_weakly_enforced_bc(bcs, fspace) do ref_fe, b, cache, func
+    _update_bc_values!(fspace, b, cache, func, ref_fe, X, t)
   end
   return nothing
 end

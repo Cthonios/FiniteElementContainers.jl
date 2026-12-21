@@ -38,21 +38,41 @@ $(TYPEDSIGNATURES)
 function assemble_vector_weakly_enforced_bc!(
   storage, dof, U, X, bcs
 )
-  _foreach_weakly_enforced_bc(bcs, function_space(dof)) do ref_fe, _, cache, _
-    _assemble_block_vector_weakly_enforced_bc!(
-      storage,
-      U, X,
-      cache.element_conns.data, ref_fe, cache.sides, cache.vals
-    )
+  fspace = function_space(dof)
+  _foreach_weakly_enforced_bc(bcs, fspace) do ref_fe, b, cache, _
+    _assemble_block_vector_weakly_enforced_bc!(storage, fspace, b, cache, ref_fe, U, X)
   end
   return nothing
+end
+
+function _assemble_block_vector_weakly_enforced_bc!(storage, ::FunctionSpace, b, cache, ref_fe, U, X)
+  return _assemble_block_vector_weakly_enforced_bc!(
+    storage, U, X, cache.element_conns.data, ref_fe, cache.sides, cache.vals
+  )
+end
+
+function _assemble_block_vector_weakly_enforced_bc!(
+  storage, fspace::FunctionSpace{B, HdivField}, b, cache, ref_fe, U, X
+) where B
+  dofs, nodes, signs = _element_connectivities(fspace, b)
+  (; elements, sides, vals) = cache
+  fec_foreach(sides; block_size = ASSEMBLE_VECTOR_WEAKLY_ENFORCED_BC_GPU_BLOCK_SIZE) do e
+    dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, elements[e])
+    side_dofs = ReferenceFiniteElements.boundary_dofs(ref_fe, sides[e])
+    X_el = _element_coordinates_matrix(X, nodes_e)
+    for q in 1:num_surface_quadrature_points(ref_fe)
+      interps = ReferenceFiniteElements.MappedHdivSurfaceInterpolants(ref_fe, X_el, q, sides[e])
+      N = signs_e[side_dofs] .* interps.N_reduced
+      _scatter_surface_values!(storage, dofs_e[side_dofs], N, interps.JxW * vals[q, e])
+    end
+  end
 end
 
 """
 $(TYPEDSIGNATURES)
 TODO this method needs to be updated to allow for
 sparse vectors
-TODO this method is hardcoded to H1 or L2 spaces
+This method is for H1 or L2 spaces
 """
 function _assemble_block_vector_weakly_enforced_bc!(
   field::AbstractField, 

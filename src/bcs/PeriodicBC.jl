@@ -8,6 +8,8 @@ User facing API to define a `PeriodicBC`.
 Enforces `u_b = u_a + func(x, t)`. `direction` is the coordinate (`"x"`, `"y"` or `"z"`)
 used to match the nodes of the two sides, i.e. it runs along the sides: use `"x"` to tie
 a bottom side to a top side.
+
+`func` returns an `SVector` for an `HdivField`.
 """
 struct PeriodicBC{F} <: AbstractBC{F}
     direction::String
@@ -52,59 +54,68 @@ struct PeriodicBCContainer{
             dir_id = 3
         end
 
-        # set up some book keeping
-        side_a_bk = BCBookKeeping(mesh, dof, pbc.var_name, sideset_name = pbc.side_a_sset)
-        side_b_bk = BCBookKeeping(mesh, dof, pbc.var_name, sideset_name = pbc.side_b_sset)
+        if _field_type(function_space(dof)) == H1Field || _field_type(function_space(dof)) == L2Field
 
-        # sort the side a sets
-        dof_perm = _unique_sort_perm(side_a_bk.dofs)
-        side_a_dofs = side_a_bk.dofs[dof_perm]
-        side_a_nodes = side_a_bk.nodes[dof_perm]
-        resize!(side_a_bk.dofs, length(side_a_dofs))
-        resize!(side_a_bk.nodes, length(side_a_nodes))
-        copyto!(side_a_bk.dofs, side_a_dofs)
-        copyto!(side_a_bk.nodes, side_a_nodes)
+            _check_nodal_dofs(function_space(dof), "Periodic BCs are")
 
-        # now find the nodes in side b associated to those in side a
-        coords = mesh.nodal_coords
-        coords_to_side_a = Dict{Int, Int}()
-        coords_to_side_b = Dict{Int, Int}()
-        
-        for node in side_a_nodes
-            temp = round(Int, coords[dir_id, node] / tolerance)
-            # temp = _transverse_key(coords, node, dir_id, tolerance)
-            coords_to_side_a[temp] = node
+            # set up some book keeping
+            side_a_bk = BCBookKeeping(mesh, dof, pbc.var_name, sideset_name = pbc.side_a_sset)
+            side_b_bk = BCBookKeeping(mesh, dof, pbc.var_name, sideset_name = pbc.side_b_sset)
+
+            # sort the side a sets
+            dof_perm = _unique_sort_perm(side_a_bk.dofs)
+            side_a_dofs = side_a_bk.dofs[dof_perm]
+            side_a_nodes = side_a_bk.nodes[dof_perm]
+            resize!(side_a_bk.dofs, length(side_a_dofs))
+            resize!(side_a_bk.nodes, length(side_a_nodes))
+            copyto!(side_a_bk.dofs, side_a_dofs)
+            copyto!(side_a_bk.nodes, side_a_nodes)
+
+            # now find the nodes in side b associated to those in side a
+            coords = mesh.nodal_coords
+            coords_to_side_a = Dict{Int, Int}()
+            coords_to_side_b = Dict{Int, Int}()
+            
+            for node in side_a_nodes
+                temp = round(Int, coords[dir_id, node] / tolerance)
+                # temp = _transverse_key(coords, node, dir_id, tolerance)
+                coords_to_side_a[temp] = node
+            end
+
+            for node in side_b_bk.nodes
+                temp = round(Int, coords[dir_id, node] / tolerance)
+                # temp = _transverse_key(coords, node, dir_id, tolerance)
+                coords_to_side_b[temp] = node
+            end
+
+            @assert length(coords_to_side_a) == length(coords_to_side_b) "Side a and side b have different numbers of nodes"
+
+            side_b_nodes = Int[]
+            for node in side_a_nodes
+                temp_coord = round(Int, coords[dir_id, node] / tolerance)
+                side_b_node = coords_to_side_b[temp_coord]
+                push!(side_b_nodes, side_b_node)
+            end
+
+            dofs_all = reshape(1:length(dof), size(dof))
+            dof_id = _dof_index_from_var_name(dof, pbc.var_name)
+            side_b_dofs = Int[]
+            for node in side_b_nodes
+                push!(side_b_dofs, dofs_all[dof_id, node])
+            end
+            
+            vals = zeros(length(side_a_dofs))
+
+            return PeriodicBCContainer(
+                side_a_dofs, side_a_nodes,
+                side_b_dofs, side_b_nodes,
+                vals
+            )
+        elseif _field_type(function_space(dof)) == HdivField
+            return _hdiv_periodic_container(mesh, dof, pbc, dir_id, tolerance)
+        else
+            @assert false "Unsupported space type."
         end
-
-        for node in side_b_bk.nodes
-            temp = round(Int, coords[dir_id, node] / tolerance)
-            # temp = _transverse_key(coords, node, dir_id, tolerance)
-            coords_to_side_b[temp] = node
-        end
-
-        @assert length(coords_to_side_a) == length(coords_to_side_b) "Side a and side b have different numbers of nodes"
-
-        side_b_nodes = Int[]
-        for node in side_a_nodes
-            temp_coord = round(Int, coords[dir_id, node] / tolerance)
-            side_b_node = coords_to_side_b[temp_coord]
-            push!(side_b_nodes, side_b_node)
-        end
-
-        dofs_all = reshape(1:length(dof), size(dof))
-        dof_id = _dof_index_from_var_name(dof, pbc.var_name)
-        side_b_dofs = Int[]
-        for node in side_b_nodes
-            push!(side_b_dofs, dofs_all[dof_id, node])
-        end
-        
-        vals = zeros(length(side_a_dofs))
-
-        return PeriodicBCContainer(
-            side_a_dofs, side_a_nodes,
-            side_b_dofs, side_b_nodes,
-            vals
-        )
     end
 
     function PeriodicBCContainer{IV, RV}() where {IV, RV}
@@ -119,7 +130,42 @@ struct PeriodicBCContainer{
     end
 end
 
+# two nodes for each dof, the ends of its edge
+# separate function, since closures box captured variables that are reassigned anywhere in a function, which breaks --trim
+function _hdiv_periodic_container(mesh, dof, pbc, dir_id, tolerance)
+    fspace = function_space(dof)
+    coords = mesh.nodal_coords
+    facets_a, nodes_a = _facets_and_nodes(mesh, fspace; sset_name = pbc.side_a_sset)
+    facets_b, nodes_b = _facets_and_nodes(mesh, fspace; sset_name = pbc.side_b_sset)
+    key(nodes, i) = round(Int, (coords[dir_id, nodes[2 * i - 1]] + coords[dir_id, nodes[2 * i]]) / 2 / tolerance)
+    b_ids = Dict(key(nodes_b, i) => i for i in eachindex(facets_b))
+    if length(facets_a) != length(b_ids) || any(i -> !haskey(b_ids, key(nodes_a, i)), eachindex(facets_a))
+        throw(ArgumentError("The sides of $(pbc.side_a_sset) and $(pbc.side_b_sset) do not match"))
+    end
+    perm = [b_ids[key(nodes_a, i)] for i in eachindex(facets_a)]
+    matched_facets_b, matched_nodes_b = facets_b[perm], vec(reshape(nodes_b, 2, :)[:, perm])
+
+    # the dofs are set equal, so they need the same positive direction
+    tangent(nodes, i) = _node_coordinates(coords, nodes[2 * i]) - _node_coordinates(coords, nodes[2 * i - 1])
+    if any(i -> dot(tangent(nodes_a, i), tangent(matched_nodes_b, i)) < 0, eachindex(facets_a))
+        throw(ArgumentError(
+            "Periodic BCs on Hdiv fields require that the node ids increase in the same " *
+            "direction along $(pbc.side_a_sset) and $(pbc.side_b_sset) on each pair of sides"
+        ))
+    end
+
+    all_dofs = LinearIndices(size(dof))
+    dof_id = _dof_index_from_var_name(dof, pbc.var_name)
+    return PeriodicBCContainer(
+        all_dofs[dof_id, facets_a], nodes_a, all_dofs[dof_id, matched_facets_b], matched_nodes_b,
+        zeros(length(facets_a))
+    )
+end
+
 function _update_bc_values!(bc::PeriodicBCContainer, func, X, t)
+    if length(bc.side_b_nodes) != length(bc.side_b_dofs)
+        return _update_facet_fluxes!(bc.vals, bc.side_b_nodes, x -> func(x, t), X)
+    end
     fec_foreach(bc.vals) do n
         node = bc.side_b_nodes[n]
         ND = num_fields(X)
@@ -230,69 +276,13 @@ function update_bc_values!(bcs::PeriodicBCs, X, t)
 end
 
 function update_field_periodic_bcs!(U, bcs::PeriodicBCs)
+    U_k = _kernel_field(U)
     for n in axes(bcs.bc_caches, 1)
         cache = bcs.bc_caches[n]
         fec_foreach(cache.side_b_dofs) do I
             side_a_dof = cache.side_a_dofs[I]
             side_b_dof = cache.side_b_dofs[I]
-            U[side_b_dof] = U[side_a_dof] + cache.vals[I]
+            U_k[side_b_dof] = U_k[side_a_dof] + cache.vals[I]
         end
     end
-end
-
-#####################################################
-# old likely unused below
-# below is for lagrange multiplier approach
-#####################################################
-function _constraint_matrix(dof::DofManager, pbcs::PeriodicBCs)
-    Is, Js, Vs = Int[], Int[], Float64[]
-    n = 1
-    for bc in pbcs.bc_caches
-        for (dof_a, dof_b) in zip(bc.side_a_dofs, bc.side_b_dofs)
-            # side a dof contribution
-            push!(Is, n)
-            push!(Js, dof_a)
-            push!(Vs, -1.)
-
-            # side b dof contribution
-            push!(Is, n)
-            push!(Js, dof_b)
-            push!(Vs, 1.)
-            n = n + 1
-        end
-    end
-
-    return sparse(Is, Js, Vs)
-end
-
-function _constraint_matrix_mask(dof_manager::DofManager, pbc::PeriodicBCs)
-    Is, Js, Vs = Int[], Int[], Float64[]
-    side_a_dofs = mapreduce(x -> x.side_a_dofs, vcat, pbc.bc_caches)
-    side_b_dofs = mapreduce(x -> x.side_b_dofs, vcat, pbc.bc_caches)
-    # @show length(side_a_dofs)
-    for dof in 1:length(dof_manager)
-        if dof in side_b_dofs
-            id = findfirst(isequal(dof), side_b_dofs)
-            if id > length(dof_manager)
-                @assert false
-            end
-            # push!(Is, dof)
-            # push!(Js, side_a_dofs[id])
-            # push!(Vs, 1.)
-
-            push!(Is, dof)
-            push!(Js, side_b_dofs[id])
-            push!(Vs, 1.)
-        else
-            push!(Is, dof)
-            push!(Js, dof)
-            push!(Vs, 1.)
-        end
-    end
-    return sparse(Is, Js, Vs)
-end
-
-function _create_constraint_field(dof::DofManager, pbcs::PeriodicBCs)
-    n_constraints = mapreduce(x -> length(x.side_a_dofs), +, pbcs.bc_caches)
-    return zeros(n_constraints)
 end

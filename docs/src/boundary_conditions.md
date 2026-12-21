@@ -180,10 +180,23 @@ U = solve(;
 extrema(U)
 ```
 
+## Hdiv fields
+
+The dofs of an `HdivField` are fluxes through the sides of the elements, so boundary values are
+integrated over the sides. This is implemented in 2D.
+
+| Type | Value of the function |
+|:--|:--|
+| `DirichletBC` | scalar, the component of the field along the outward normal. Only side sets. |
+| `NeumannBC` | `SVector` with one entry ``h`` per field, adds ``\int (\mathbf{v}\cdot\mathbf{n}) h \, dA`` to the residual |
+| `PeriodicBC` | `SVector`, the jump of the field |
+
+`RobinBC`, `Source` and `PointSourceBC` raise an `ArgumentError`.
+
 ## API
 
 ```@autodocs
 Modules = [FiniteElementContainers]
-Pages = ["bcs/BoundaryConditions.jl", "bcs/DirichletBC.jl", "bcs/NeumannBC.jl", "bcs/RobinBC.jl", "bcs/Source.jl", "bcs/PeriodicBC.jl", "bcs/PointSource.jl"]
+Pages = ["bcs/BoundaryConditions.jl", "bcs/FacetValues.jl", "bcs/DirichletBC.jl", "bcs/NeumannBC.jl", "bcs/RobinBC.jl", "bcs/Source.jl", "bcs/PeriodicBC.jl", "bcs/PointSource.jl"]
 Order = [:module, :type, :function]
 ```

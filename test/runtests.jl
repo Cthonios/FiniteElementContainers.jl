@@ -76,7 +76,9 @@ include("TestUtils.jl")
 backends = _get_backends()
 
 # common physics
+include("physics/GradDiv.jl")
 include("physics/Laplace.jl")
+include("physics/MixedPoisson.jl")
 include("physics/Mechanics.jl")
 include("physics/Poisson.jl")
 include("physics/TwoFieldMechanics.jl")

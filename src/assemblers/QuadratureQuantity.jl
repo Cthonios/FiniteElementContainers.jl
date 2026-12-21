@@ -28,7 +28,6 @@ function assemble_quadrature_quantity!(
   U = p.field
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
-  conns = connectivity(fspace)
   foreach_block(fspace, p) do physics, ref_fe, b
     _assemble_block!(
       block_view(storage, b),
@@ -37,7 +36,7 @@ function assemble_quadrature_quantity!(
       physics,
       t, Δt,
       p.properties, p.state_old, p.state_new,
-      conns, ref_fe, X, U, U_old,
+      fspace, ref_fe, X, U, U_old,
       return_type;
       gpu_block_size = ASSEMBLE_QUADRATURE_QUANTITY_GPU_BLOCK_SIZE
     )
@@ -60,7 +59,6 @@ function assemble_quadrature_quantity!(
   U = p.field
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
-  conns = connectivity(fspace)
   for (b, (
     block_storage,
     block_physics, ref_fe
@@ -75,7 +73,7 @@ function assemble_quadrature_quantity!(
       block_physics,
       t, Δt,
       p.properties, p.state_old, p.state_new,
-      conns, ref_fe, X, U, U_old,
+      fspace, ref_fe, X, U, U_old,
       return_type;
       gpu_block_size = ASSEMBLE_QUADRATURE_QUANTITY_GPU_BLOCK_SIZE
     )

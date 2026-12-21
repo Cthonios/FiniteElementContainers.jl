@@ -456,6 +456,7 @@ struct SparseVectorPattern{
 end
 
 function SparseVectorPattern(dof::DofManager)
+  _check_assembly_supported(function_space(dof))
   ND, NN = size(dof)
   n_total_dofs = NN * ND
   ids = reshape(1:n_total_dofs, ND, NN)

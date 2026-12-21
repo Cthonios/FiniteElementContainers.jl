@@ -40,7 +40,6 @@ function assemble_lumped_mass!(
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
   return_type = AssembledVector()
-  conns = connectivity(fspace)
   backend = KA.get_backend(storage)
   for color in 1:num_colors(fspace)
     foreach_block(color, fspace, p) do block_elem_ids, physics, ref_fe, b
@@ -51,7 +50,7 @@ function assemble_lumped_mass!(
         physics,
         t, Δt,
         p.properties, p.state_old, p.state_new,
-        block_elem_ids, conns, ref_fe, X, U, U_old,
+        block_elem_ids, fspace, ref_fe, X, U, U_old,
         return_type;
         gpu_block_size = ASSEMBLE_LUMPED_MASS_GPU_BLOCK_SIZE
       )

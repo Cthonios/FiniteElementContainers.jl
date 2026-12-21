@@ -10,7 +10,6 @@ function assemble_scalar_enzyme_safe!(
   U = p.field
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
-  conns = fspace.elem_conns
   for (b, (
     block_physics, ref_fe
   )) in enumerate(zip(
@@ -24,7 +23,7 @@ function assemble_scalar_enzyme_safe!(
       block_physics,
       t, Δt,
       p.properties, p.state_old, p.state_new,
-      conns, ref_fe, X, U, U_old,
+      fspace, ref_fe, X, U, U_old,
       return_type
     )
   end
@@ -38,7 +37,7 @@ function _assemble_scalar_block_enzyme_safe!(
   physics::AbstractPhysics,
   t::T, dt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  conns_all, ref_fe::ReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
+  fspace, ref_fe::ReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
   return_type::R
 ) where {
   T        <: Number,
@@ -46,11 +45,10 @@ function _assemble_scalar_block_enzyme_safe!(
   R        <: AssembledReturnType
 }
 
-  conns = get_data(conns_all)
-  coffset = block_offset(conns_all, b)
-  for e in 1:num_elements(conns_all, b)
-    conn = connectivity(ref_fe, conns, e, coffset)
-    x_el, u_el, u_el_old = element_level_fields(ref_fe, conn, X, U, U_old)
+  dofs, nodes, signs = _element_connectivities(fspace, b)
+  for e in 1:num_elements(fspace, b)
+    dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
+    x_el, u_el, u_el_old = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U, U_old)
     props_el = properties(props, e, b)
 
     for q in 1:num_cell_quadrature_points(ref_fe)
@@ -93,7 +91,6 @@ function assemble_vector_enzyme_safe!(
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
   # return_type = AssembledVector()
-  conns = fspace.elem_conns
   for (b, (
     block_physics, ref_fe
   )) in enumerate(zip(
@@ -107,7 +104,7 @@ function assemble_vector_enzyme_safe!(
       block_physics,
       t, Δt,
       p.properties, p.state_old, p.state_new,
-      conns, ref_fe, X, U, U_old
+      fspace, ref_fe, X, U, U_old
     )
   end
   
@@ -130,23 +127,22 @@ function _assemble_vector_block_enzyme_safe!(
   physics::AbstractPhysics,
   t::T, dt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  conns_all, ref_fe::ReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
+  fspace, ref_fe::ReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
 ) where {
   T        <: Number,
   Solution <: AbstractField
 }
-  conns = get_data(conns_all)
-  coffset = block_offset(conns_all, b)
-  for e in 1:num_elements(conns_all, b)
-    conn = connectivity(ref_fe, conns, e, coffset)
-    x_el, u_el, u_el_old = element_level_fields(ref_fe, conn, X, U, U_old)
+  dofs, nodes, signs = _element_connectivities(fspace, b)
+  for e in 1:num_elements(fspace, b)
+    dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
+    x_el, u_el, u_el_old = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U, U_old)
     
     props_el = properties(props, e, b)
   #   # val_el = _element_scratch(return_type, ref_fe, U)
 
     # hardcoded to inplace methods
     states = ElementState(state_old, state_new, e, b)
-    R_el = _element_storage(AssembledVector(), field, ref_fe, U, conn, e)
+    R_el = _element_storage(AssembledVector(), field, ref_fe, U, dofs_e, signs_e, e)
     func(R_el, physics, ref_fe, x_el, t, dt, props_el, states, u_el, u_el_old)
   #   # _assemble_element!(field, val_el, conn, e)
 

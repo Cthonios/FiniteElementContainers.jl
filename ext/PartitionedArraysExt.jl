@@ -38,15 +38,66 @@ struct PUnstructuredMesh{M, R}
 end
 
 function FEC.UnstructuredMesh(file_name::String, num_ranks, rank::I) where I <: Integer
-	return UnstructuredMesh(_local_mesh_file(file_name, num_ranks, rank))
+	mesh = UnstructuredMesh(_local_mesh_file(file_name, num_ranks, rank))
+	_set_empty_block_types!(mesh, file_name)
+	return mesh
+end
+
+# decomp drops the element type of the blocks without elements on a rank
+function _set_empty_block_types!(mesh, file_name)
+	any(isempty, values(mesh.element_conns)) || return nothing
+	exo = ExodusDatabase(file_name, "r")
+	try
+		for (id, name) in mesh.element_block_names_map
+			conn = mesh.element_conns[name]
+			isempty(conn) || continue
+			type, _, num_nodes, _... = Exodus.read_block_parameters(exo, id)
+			mesh.element_types[name] = type
+			mesh.element_conns[name] = similar(conn, Int(num_nodes), 0)
+		end
+	finally
+		close(exo)
+	end
+	return nothing
 end
 
 function FEC.UnstructuredMesh(mesh_file::String, num_ranks::Int, ranks::AbstractArray{<:Integer, 1})
 	distribute_mesh(mesh_file, num_ranks, ranks)
 	mesh = map(ranks) do rank
-		UnstructuredMesh(_local_mesh_file(mesh_file, num_ranks, rank))
+		UnstructuredMesh(mesh_file, num_ranks, rank)
 	end
-	return PUnstructuredMesh(mesh, mesh_file, num_ranks, ranks)
+	mesh = PUnstructuredMesh(mesh, mesh_file, num_ranks, ranks)
+	_complete_set_nodes!(mesh)
+	return mesh
+end
+
+# Add the local nodes that are only on sides or elements of other ranks, so that all
+# ranks with a node agree on whether it is in a side set or block, as for node sets.
+function _complete_set_nodes!(mesh::PUnstructuredMesh)
+	# decomp writes all side sets and blocks on all ranks
+	ids = map(m -> sort!(collect(keys(m.sideset_names))), mesh.mesh) |> PartitionedArrays.getany
+	block_ids = map(m -> sort!(collect(keys(m.element_block_names_map))), mesh.mesh) |> PartitionedArrays.getany
+	# all nodes are in the only block
+	length(block_ids) == 1 && empty!(block_ids)
+	isempty(ids) && isempty(block_ids) && return nothing
+
+	node_gids, node_owners, n_nodes = _entity_ids(H1Field, mesh)
+	node_partition = map(mesh.ranks, node_gids, node_owners) do rank, gids, owners
+		LocalIndices(n_nodes, rank, gids, owners)
+	end
+	for id in ids
+		nodes = map(m -> m.sideset_nodes[m.sideset_names[id]], mesh.mesh)
+		map(nodes, _share_local_ids(node_partition, nodes)) do local_nodes, all_nodes
+			append!(local_nodes, setdiff(all_nodes, local_nodes))
+		end
+	end
+	for id in block_ids
+		nodes = map(m -> unique(m.element_conns[m.element_block_names_map[id]]), mesh.mesh)
+		map(mesh.mesh, nodes, _share_local_ids(node_partition, nodes)) do m, local_nodes, all_nodes
+			m.ghost_block_nodes[m.element_block_names_map[id]] = setdiff(all_nodes, local_nodes)
+		end
+	end
+	return nothing
 end
 
 function FEC.linear_mesh(mesh::PUnstructuredMesh)
@@ -113,6 +164,118 @@ function _node_owners(ranks, node_gids)
 end
 
 #######################################################################
+# Topology
+#######################################################################
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+The topology of each rank together with the global numbering and the ownership
+of its edges and facets. Each entity is owned by the highest rank with an
+element on it. `facet_num_elems` counts the elements on all ranks, which tells
+the facets between ranks from those on the boundary of the mesh.
+
+As in serial, the edges and facets are the same in 2D.
+"""
+struct PMeshTopology{T, P, N}
+	topology::T
+	edge_partition::P
+	facet_partition::P
+	facet_num_elems::N
+end
+
+function FEC.MeshTopology(mesh::PUnstructuredMesh)
+	ranks = mesh.ranks
+	topology = map(FEC.MeshTopology, mesh.mesh)
+	node_gids = map(m -> Int.(m.node_id_map), mesh.mesh)
+	node_owners, _ = _node_owners(ranks, node_gids)
+
+	facets = map(t -> t.facets, topology)
+	num_elems = map(t -> length.(t.facet_to_elem), topology)
+	facet_partition, facet_num_elems = _number_entities(ranks, facets, num_elems, node_gids, node_owners)
+
+	if PartitionedArrays.getany(map(t -> t.edges === t.facets, topology))
+		edge_partition = facet_partition
+	else
+		edges = map(t -> t.edges, topology)
+		edge_partition, _ = _number_entities(ranks, edges, map(x -> zeros(Int, length(x)), edges), node_gids, node_owners)
+	end
+	return PMeshTopology(topology, edge_partition, facet_partition, facet_num_elems)
+end
+
+"""
+$(TYPEDSIGNATURES)
+Local facets of each rank that are on the boundary of the whole mesh.
+"""
+FEC.boundary_facets(topology::PMeshTopology) = map(n -> findall(==(1), n), topology.facet_num_elems)
+
+# The owner of the first vertex of an entity numbers it. All ranks with the
+# entity agree on this rank, which need not have the entity itself.
+function _number_entities(ranks, entities, local_counts, node_gids, node_owners)
+	perm, snd_ids, snd_ptrs = tuple_of_arrays(map(entities, node_owners) do ents, owners
+		_group_by_owner(Int32[owners[first(v)] for v in ents.vertices])
+	end)
+	graph = ExchangeGraph(snd_ids)
+
+	# vertices, padded to 4, and number of local elements of each entity
+	snd = map(entities, local_counts, node_gids, perm, snd_ptrs) do ents, counts, gids, p, ptrs
+		data = zeros(Int, 5, length(p))
+		for (k, i) in enumerate(p)
+			for (n, v) in enumerate(ents.vertices[i])
+				data[n, k] = gids[v]
+			end
+			data[5, k] = counts[i]
+		end
+		return _jagged(data, ptrs)
+	end
+	rcv = exchange(snd, graph) |> fetch
+
+	slots, owners, counts = tuple_of_arrays(map(_merge_entities, rcv, graph.rcv))
+	n_own = map(length, owners)
+	n_global = reduction(+, n_own; destination = :all, init = 0) |> PartitionedArrays.getany
+	numbering = variable_partition(n_own, n_global)
+
+	reply = map(rcv, slots, owners, counts, numbering) do r, ids, ent_owners, ent_counts, indices
+		gids = own_to_global(indices)
+		data = Matrix{Int}(undef, 3, length(ids))
+		for (k, i) in enumerate(ids)
+			data[1, k], data[2, k], data[3, k] = gids[i], ent_owners[i], ent_counts[i]
+		end
+		return _jagged(data, div.(r.ptrs .- 1, 5) .+ 1)
+	end
+	answer = exchange(reply, reverse(graph)) |> fetch
+
+	return tuple_of_arrays(map(ranks, perm, answer) do rank, p, ans
+		data = reshape(ans.data, 3, :)
+		gids, ent_owners, num_elems = zeros(Int, length(p)), zeros(Int32, length(p)), zeros(Int, length(p))
+		gids[p], ent_owners[p], num_elems[p] = data[1, :], data[2, :], data[3, :]
+		return LocalIndices(n_global, rank, gids, ent_owners), num_elems
+	end)
+end
+
+# the columns of data grouped by ptrs
+_jagged(data::Matrix{Int}, ptrs) = JaggedArray(vec(data), Int32.(size(data, 1) .* (ptrs .- 1) .+ 1))
+
+# slot of each received entity, and the owner and number of elements of each slot
+function _merge_entities(rcv, senders)
+	slot_map = Dict{NTuple{4, Int}, Int}()
+	slots, owners, counts = Int[], Int32[], Int[]
+	for (s, sender) in enumerate(senders)
+		for k in rcv.ptrs[s]:5:(rcv.ptrs[s + 1] - 1)
+			key = ntuple(i -> rcv.data[k + i - 1], Val(4))
+			slot = get!(slot_map, key) do
+				push!(owners, 0)
+				push!(counts, 0)
+				length(owners)
+			end
+			push!(slots, slot)
+			owners[slot] = max(owners[slot], sender)
+			counts[slot] += rcv.data[k + 4]
+		end
+	end
+	return slots, owners, counts
+end
+
+#######################################################################
 # DofManager stuff
 #######################################################################
 struct PDofManager{FP, SP, FU, OU, D, R, Var}
@@ -152,6 +315,43 @@ function FEC.update_field_unknowns!(U::PVector, dof::PDofManager, Uu::PVector)
 	return nothing
 end
 
+# global ids, owners and global number of the entities that hold the dofs
+function _entity_ids(::Type{H1Field}, mesh::PUnstructuredMesh)
+	node_gids = map(m -> Int.(m.node_id_map), mesh.mesh)
+	node_owners, n_nodes = _node_owners(mesh.ranks, node_gids)
+	return node_gids, node_owners, n_nodes
+end
+
+_entity_ids(::Type{HdivField}, mesh::PUnstructuredMesh) =
+	_entity_ids(FEC.MeshTopology(mesh).facet_partition)
+_entity_ids(::Type{HcurlField}, mesh::PUnstructuredMesh) =
+	_entity_ids(FEC.MeshTopology(mesh).edge_partition)
+
+_entity_ids(field_type, mesh::PUnstructuredMesh, fspaces) = _entity_ids(field_type, mesh)
+
+# the dofs of an element are only on its rank
+function _entity_ids(::Type{L2Field}, mesh::PUnstructuredMesh, fspaces)
+	n_own = map(FEC.num_entities, fspaces)
+	n_global = reduction(+, n_own; destination = :all, init = 0) |> PartitionedArrays.getany
+	return _entity_ids(variable_partition(n_own, n_global))
+end
+
+function _entity_ids(partition)
+	gids = map(x -> collect(Int, local_to_global(x)), partition)
+	owners = map(x -> collect(Int32, local_to_owner(x)), partition)
+	return gids, owners, PartitionedArrays.getany(map(global_length, partition))
+end
+
+# The local ids that are in the list of any rank. The sides of a side set are only
+# on the rank of their element, which need not own the facet or its nodes.
+function _share_local_ids(partition, local_ids)
+	in_list = pfill(Int32(0), partition)
+	map((vals, ids) -> vals[ids] .= 1, local_values(in_list), local_ids)
+	assemble!(max, in_list) |> wait
+	consistent!(in_list) |> wait
+	return map(vals -> findall(>(0), vals), local_values(in_list))
+end
+
 # unknowns are numbered contiguously per rank
 function _number_unknowns(field_partition, own_unknown_to_field)
 	n_own = map(length, own_unknown_to_field)
@@ -172,10 +372,10 @@ end
 
 """
 $(TYPEDSIGNATURES)
-Distributed dof manager. Each field dof is owned by the rank owning its node,
-and only that rank decides whether the dof is an unknown, so the global
-unknown numbering is consistent across ranks. Unknowns are numbered
-contiguously per rank.
+Distributed dof manager. Each field dof is owned by the rank owning its node, or
+its facet for Hdiv fields, and only that rank decides whether the dof is an
+unknown, so the global unknown numbering is consistent across ranks. Unknowns are
+numbered contiguously per rank.
 """
 function FEC.DofManager(
 	u::PFunction,
@@ -190,22 +390,24 @@ function FEC.DofManager(
 	mesh = u.fspace.mesh
 	ranks = mesh.ranks
 
-	node_gids = map(m -> Int.(m.node_id_map), mesh.mesh)
-	node_owners, n_nodes = _node_owners(ranks, node_gids)
+	field_type = map(FEC._field_type, u.fspace.fspace) |> PartitionedArrays.getany
+	entity_gids, entity_owners, n_entities = _entity_ids(field_type, mesh, u.fspace.fspace)
 
-	field_partition = map(ranks, node_gids, node_owners) do rank, gids, owners
+	field_partition = map(ranks, entity_gids, entity_owners) do rank, gids, owners
 		field_gids = vec([ND * (g - 1) + d for d in 1:ND, g in gids])
 		field_owners = repeat(owners; inner = ND)
-		return LocalIndices(ND * n_nodes, rank, field_gids, field_owners)
+		return LocalIndices(ND * n_entities, rank, field_gids, field_owners)
 	end
 
 	local_dof_managers, dirichlet_dofs = tuple_of_arrays(
 		map(u.fspace.fspace, mesh.mesh) do fspace, mesh_local
 			dof_local = DofManager(_local_function(u, fspace); use_condensed = true)
-			ddofs = FEC.dirichlet_dofs(DirichletBCs(mesh_local, dof_local, dbcs))
-			return dof_local, sort(ddofs)
+			return dof_local, FEC.dirichlet_dofs(mesh_local, dof_local, dbcs)
 		end
 	)
+	if field_type !== H1Field
+		dirichlet_dofs = _share_local_ids(field_partition, dirichlet_dofs)
+	end
 
 	own_unknown_to_field = map(ranks, field_partition, dirichlet_dofs) do rank, indices, ddofs
 		owners = local_to_owner(indices)
@@ -771,10 +973,32 @@ function FEC.create_parameters(
 	kwargs...
 )
 	# ranks in the same process must not advance the time of each other
+	constrained = map(local_asm -> _constrained_dofs(local_asm.dof), asm.local_assemblers)
 	local_parameters = map(mesh.mesh, asm.local_assemblers) do local_mesh, local_asm
 		create_parameters(local_mesh, local_asm, physics, props; times = deepcopy(times), kwargs...)
 	end
+	_check_flux_bcs(asm.local_assemblers, constrained)
 	return PParameters(local_parameters)
+end
+
+# The sides of a side set are only on the ranks of their elements. That is enough for
+# facets on the boundary but not for those between two ranks.
+_constrained_dofs(dof::DofManager) = copy(dof.dirichlet_dofs)
+_constrained_dofs(dofs::Tuple) = map(_constrained_dofs, dofs)
+
+_missing_flux_values(dof::DofManager, constrained) =
+	FEC._field_type(FEC.function_space(dof)) == HdivField && constrained != dof.dirichlet_dofs
+_missing_flux_values(dofs::Tuple, constrained) = any(map(_missing_flux_values, dofs, constrained))
+
+function _check_flux_bcs(local_assemblers, constrained)
+	missing_values = map((local_asm, dofs) -> _missing_flux_values(local_asm.dof, dofs), local_assemblers, constrained)
+	if PartitionedArrays.getany(reduction(|, missing_values; init = false, destination = :all))
+		throw(ArgumentError(
+			"The Dirichlet BCs of an Hdiv field do not match those of its DofManager on all ranks. " *
+			"They have to be the same and can only be on the boundary of the mesh."
+		))
+	end
+	return nothing
 end
 
 function FEC.create_parameters(
@@ -785,9 +1009,11 @@ function FEC.create_parameters(
 	times = nothing,
 	kwargs...
 )
+	constrained = map(local_asm -> _constrained_dofs(local_asm.dof), asm.local_assemblers)
 	local_parameters = map(asm.local_assemblers, map(x -> x.mesh, meshes)...) do local_asm, local_meshes...
 		create_parameters(local_meshes, local_asm, physics, props; times = deepcopy(times), kwargs...)
 	end
+	_check_flux_bcs(asm.local_assemblers, constrained)
 	return PParameters(local_parameters)
 end
 

@@ -55,6 +55,7 @@ struct PointSourceBCContainer{
   $(TYPEDFIELDS)
   """
   function PointSourceBCContainer(mesh, dof::DofManager, dbc::PointSourceBC)
+    _check_nodal_dofs(function_space(dof), "Point sources are")
     dof_index = _dof_index_from_var_name(dof, dbc.var_name)
     all_dofs = reshape(1:length(dof), size(dof))
 
@@ -333,10 +334,11 @@ function update_bc_values!(bcs::PointSourceBCs, X, t)
 end
 
 function update_field_bcs!(U, bcs::PointSourceBCs)
+  U_k = _kernel_field(U)
   cache = bcs.bc_cache
   fec_foreach(cache.dofs) do I
     dof = cache.dofs[I]
-    U[dof] -= cache.vals[I]
+    U_k[dof] -= cache.vals[I]
   end
   return nothing
 end
