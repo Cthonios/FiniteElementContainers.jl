@@ -171,7 +171,8 @@ function test_write_mesh(mesh)
     @test new_mesh.sideset_names == mesh.sideset_names
     for (name, nodes) in mesh.sideset_nodes
       @test _sides(new_mesh, name) == _sides(mesh, name)
-      @test sort(unique(new_mesh.sideset_nodes[name])) == sort(unique(nodes))
+      @test allunique(nodes)
+      @test sort(new_mesh.sideset_nodes[name]) == sort(nodes)
     end
 
     V = FunctionSpace(new_mesh, H1Field, Lagrange)

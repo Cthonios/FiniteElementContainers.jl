@@ -68,7 +68,8 @@ function test_tetra15_side_set_correctness(path, conns)
 
   n_nodes = size(mesh.nodal_coords, 2)
   nodes = mesh.sideset_nodes["all"]
-  @test length(nodes) == 8 * 7
+  @test allunique(nodes)
+  @test length(mesh.sideset_side_nodes["all"]) == 8 * 7
   @test all(1 .<= nodes .<= n_nodes)
 
   side_nodes = reshape(mesh.sideset_side_nodes["all"], 7, 8)
