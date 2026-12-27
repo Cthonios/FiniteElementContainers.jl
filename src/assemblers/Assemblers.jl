@@ -20,7 +20,7 @@ _element_connectivities(fspace::FunctionSpace, b::Int) = _block_data(fspace.dof_
 function _element_connectivities(fspace::FunctionSpace{B, L2Field}, b::Int) where B
   return _block_data(fspace.dof_conns, b), _block_data(fspace.elem_conns, b), nothing
 end
-function _element_connectivities(fspace::FunctionSpace{B, HdivField}, b::Int) where B
+function _element_connectivities(fspace::FunctionSpace{B, FT}, b::Int) where {B, FT <: HcurlOrHdivField}
   return _block_data(fspace.dof_conns, b), _block_data(fspace.elem_conns, b), _block_data(fspace.dof_signs, b)
 end
 _block_data(conns::Connectivity, b::Int) = get_data(conns), block_offset(conns, b)

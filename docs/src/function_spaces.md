@@ -15,6 +15,15 @@ V = FunctionSpace(mesh, H1Field, Lagrange)
 The second argument is the type of field and the third the type of polynomial. Only
 `H1Field` with `Lagrange` is fully supported for now.
 
+Vector fields with continuous normal components (`HdivField` with `RaviartThomas`) are supported at
+the lowest order on meshes of triangles, quadrilaterals, tetrahedra and hexahedra, and those with
+continuous tangential components (`HcurlField` with `NedelecFirstKind`) on 2D meshes:
+
+```@example fspace
+V_curl = FunctionSpace(mesh, HcurlField, NedelecFirstKind)
+FiniteElementContainers.num_entities(V_curl) # one dof per edge
+```
+
 ## Polynomial and quadrature degree
 
 The defaults follow from the element type of each block: the polynomial degree of the element, and a

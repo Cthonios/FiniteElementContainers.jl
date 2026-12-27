@@ -81,19 +81,19 @@ function _mixed_poisson_solve(mesh, physics, props; kwargs...)
   return asm, params, Uu
 end
 
-_l2_sides = (
-  left = SVector{2, Float64}(-1., 0.), right = SVector{2, Float64}(1., 0.),
-  bottom = SVector{2, Float64}(0., -1.), top = SVector{2, Float64}(0., 1.)
-)
-
 # for a linear u the flux is exact and u is its mean on each element
-function test_mixed_poisson_exact(mesh, essential, natural; κ = 1.)
-  u_exact(x) = 0.3 + 0.5 * x[1] - 0.7 * x[2]
-  σ_exact = -κ * SVector{2, Float64}(0.5, -0.7)
+# _hdiv_sides are from TestHdiv.jl
+function test_mixed_poisson_exact(mesh, essential; κ = 1.)
+  natural = setdiff(_hdiv_side_names(mesh), essential)
+  ND = _hdiv_dimension(mesh)
+  ∇u = SVector{ND, Float64}((0.5, -0.7, 0.4)[1:ND])
+  u_exact(x) = 0.3 + dot(∇u, x)
+  σ_exact = -κ * ∇u
+  σ_n(name) = _hdiv_sides[Symbol(name)][2] * σ_exact[_hdiv_sides[Symbol(name)][1]]
   asm, params, _ = _mixed_poisson_solve(
     mesh, MixedPoisson(_ -> 0.), SVector{1, Float64}(κ);
     dirichlet_bcs = DirichletBC[
-      DirichletBC("sigma", (_, _) -> dot(σ_exact, _l2_sides[Symbol(n)]); sideset_name = n) for n in essential
+      DirichletBC("sigma", (_, _) -> σ_n(n); sideset_name = n) for n in essential
     ],
     neumann_bcs = NeumannBC[NeumannBC("sigma", (x, _) -> SVector{1, Float64}(u_exact(x)), n) for n in natural]
   )
@@ -128,7 +128,9 @@ function test_mixed_poisson_convergence(type)
 end
 
 function _l2_projection_on_backend(mesh, backend)
-  u = ScalarFunction(FunctionSpace(mesh, L2Field, Lagrange; p_degree = 1, q_degree = 4), "u")
+  # there are no rules of a higher degree for tets
+  q_degree = _hdiv_dimension(mesh) == 3 ? 2 : 4
+  u = ScalarFunction(FunctionSpace(mesh, L2Field, Lagrange; p_degree = 1, q_degree = q_degree), "u")
   asm = SparseMatrixAssembler(u; sparse_matrix_type = backend == cpu ? :csc : :csr)
   p = create_parameters(mesh, asm, L2Projection(x -> sin(x[1]) * x[2]), zeros(0))
   Uu = create_unknowns(asm)
@@ -201,9 +203,16 @@ end
     for p in 0:2
       test_l2_projection(mesh, p)
     end
-    test_mixed_poisson_exact(mesh, (), ("left", "right", "bottom", "top"))
-    test_mixed_poisson_exact(mesh, ("left", "top"), ("right", "bottom"); κ = 2.)
+    test_mixed_poisson_exact(mesh, ())
+    test_mixed_poisson_exact(mesh, ("left", "top"); κ = 2.)
     test_l2_unsupported(mesh)
+    for dev in backends
+      dev == cpu || test_mixed_poisson_backend(mesh, dev)
+    end
+  end
+  for mesh in _hdiv_meshes_3d()
+    test_mixed_poisson_exact(mesh, ())
+    test_mixed_poisson_exact(mesh, ("left", "top", "back"); κ = 2.)
     for dev in backends
       dev == cpu || test_mixed_poisson_backend(mesh, dev)
     end

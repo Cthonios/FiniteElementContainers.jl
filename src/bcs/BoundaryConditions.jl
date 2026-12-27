@@ -137,14 +137,9 @@ function BCBookKeeping(
     # a canonical block index -- iterating `values(mesh.element_id_maps)` would
     # number the blocks in Dict hash order instead.
     for (n, name) in enumerate(block_names(mesh))
-      val = mesh.element_id_maps[name]
-      # note these are the local elem id to the block, e.g. starting from 1.
-      indices_in_sset = indexin(val, elements)
-      filter!(x -> x !== nothing, indices_in_sset)
-
-      if length(indices_in_sset) > 0
-        append!(blocks, repeat([n], length(indices_in_sset)))
-      end
+      # one entry per side, since an element can have several sides in a sideset
+      num_sides = length(filter(in(Set(mesh.element_id_maps[name])), elements))
+      append!(blocks, fill(n, num_sides))
     end
 
     # a decomposed mesh can hold none of the sides of a sideset, the
@@ -360,14 +355,9 @@ function _setup_sideset(mesh, dof, bc)
   # NOTE `n` indexes `block_names(mesh)` below, so it has to be a canonical
   # block index -- see the same loop in `BCBookKeeping`.
   for (n, name) in enumerate(block_names(mesh))
-    val = mesh.element_id_maps[name]
-    # note these are the local elem id to the block, e.g. starting from 1.
-    indices_in_sset = indexin(val, elements)
-    filter!(x -> x !== nothing, indices_in_sset)
-
-    if length(indices_in_sset) > 0
-      append!(blocks, repeat([n], length(indices_in_sset)))
-    end
+    # one entry per side, since an element can have several sides in a sideset
+    num_sides = length(filter(in(Set(mesh.element_id_maps[name])), elements))
+    append!(blocks, fill(n, num_sides))
   end
 
   # an empty sideset, e.g. on one rank of a decomposed mesh, is put on the first block

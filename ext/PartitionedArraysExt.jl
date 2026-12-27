@@ -373,7 +373,7 @@ end
 """
 $(TYPEDSIGNATURES)
 Distributed dof manager. Each field dof is owned by the rank owning its node, or
-its facet for Hdiv fields, and only that rank decides whether the dof is an
+its edge or facet for Hcurl and Hdiv fields, and only that rank decides whether the dof is an
 unknown, so the global unknown numbering is consistent across ranks. Unknowns are
 numbered contiguously per rank.
 """
@@ -987,14 +987,14 @@ _constrained_dofs(dof::DofManager) = copy(dof.dirichlet_dofs)
 _constrained_dofs(dofs::Tuple) = map(_constrained_dofs, dofs)
 
 _missing_flux_values(dof::DofManager, constrained) =
-	FEC._field_type(FEC.function_space(dof)) == HdivField && constrained != dof.dirichlet_dofs
+	FEC._field_type(FEC.function_space(dof)) <: FEC.HcurlOrHdivField && constrained != dof.dirichlet_dofs
 _missing_flux_values(dofs::Tuple, constrained) = any(map(_missing_flux_values, dofs, constrained))
 
 function _check_flux_bcs(local_assemblers, constrained)
 	missing_values = map((local_asm, dofs) -> _missing_flux_values(local_asm.dof, dofs), local_assemblers, constrained)
 	if PartitionedArrays.getany(reduction(|, missing_values; init = false, destination = :all))
 		throw(ArgumentError(
-			"The Dirichlet BCs of an Hdiv field do not match those of its DofManager on all ranks. " *
+			"The Dirichlet BCs of an Hcurl or Hdiv field do not match those of its DofManager on all ranks. " *
 			"They have to be the same and can only be on the boundary of the mesh."
 		))
 	end

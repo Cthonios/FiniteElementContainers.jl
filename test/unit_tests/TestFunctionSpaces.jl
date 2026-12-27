@@ -109,6 +109,13 @@ function test_fspace_h1_field(mesh)
   @show fspace = FunctionSpace(mesh, H1Field, Lagrange)
 end
 
+function test_fspace_hcurl_field(mesh)
+  @show fspace = FunctionSpace(mesh, HcurlField, NedelecFirstKind)
+  # only 2D meshes
+  mesh = StructuredMesh("hex", (0., 0., 0.), (1., 1., 1.), (2, 2, 2))
+  @test_throws ArgumentError FunctionSpace(mesh, HcurlField, NedelecFirstKind)
+end
+
 function test_fspace_hdiv_field(mesh)
   @show fspace = FunctionSpace(mesh, HdivField, Lagrange)
 end
@@ -251,7 +258,7 @@ end
   mesh = _function_space_helper()
   test_bad_interp_type(mesh)
   test_fspace_h1_field(mesh)
-  # TODO need an Hcurl test
+  test_fspace_hcurl_field(mesh)
   test_fspace_hdiv_field(mesh)
   test_fspace_l2_field(mesh)
 

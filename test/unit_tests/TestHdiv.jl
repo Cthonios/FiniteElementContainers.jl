@@ -1,19 +1,26 @@
 # fields of the form a + b x are in the lowest order Raviart-Thomas space on
-# triangles and rectangles, here ∇ ⋅ u = 1 and ∇(∇ ⋅ u) = 0
-_hdiv_linear(x) = SVector{2, Float64}(0.3 + 0.5 * x[1], -0.7 + 0.5 * x[2])
-_hdiv_sides = (
-  left = SVector{2, Float64}(-1., 0.), right = SVector{2, Float64}(1., 0.),
-  bottom = SVector{2, Float64}(0., -1.), top = SVector{2, Float64}(0., 1.)
-)
+# simplices, rectangles and boxes, here ∇ ⋅ u = ND / 2 and ∇(∇ ⋅ u) = 0
+_hdiv_linear(x::SVector{2}) = SVector{2, Float64}(0.3 + 0.5 * x[1], -0.7 + 0.5 * x[2])
+_hdiv_linear(x::SVector{3}) = SVector{3, Float64}(0.3 + 0.5 * x[1], -0.7 + 0.5 * x[2], 0.2 + 0.5 * x[3])
+_hdiv_dimension(mesh) = size(mesh.nodal_coords, 1)
+_hdiv_minus_div(mesh) = SVector{1, Float64}(-0.5 * _hdiv_dimension(mesh))
+
+# outward normals of the side sets of a StructuredMesh
+const _hdiv_sides = (left = (1, -1.), right = (1, 1.), bottom = (2, -1.), top = (2, 1.), back = (3, -1.), front = (3, 1.))
+_hdiv_side_names(mesh) = string.(keys(_hdiv_sides))[1:2 * _hdiv_dimension(mesh)]
 
 # the BC functions capture only isbits values, so they also run on GPUs
 function _hdiv_normal_bcs(func, names)
-  normal_bc(normal) = (x, _) -> dot(func(x), normal)
+  normal_bc((d, sign)) = (x, _) -> sign * func(x)[d]
   return DirichletBC[DirichletBC("u", normal_bc(_hdiv_sides[Symbol(n)]); sideset_name = n) for n in names]
 end
 
 function _hdiv_meshes(n_x = 5, n_y = 4)
   return map(type -> StructuredMesh(type, (0., 0.), (2., 1.), (n_x, n_y)), ("quad", "tri"))
+end
+
+function _hdiv_meshes_3d(counts = (3, 4, 3))
+  return map(type -> StructuredMesh(type, (0., 0., 0.), (2., 1., 1.5), counts), ("hex", "tet"))
 end
 
 function _hdiv_interpolate(mesh, dof, func)
@@ -62,16 +69,41 @@ function test_hdiv_function_space()
   V = FunctionSpace(mesh, HdivField, RaviartThomas)
   @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
 
-  mesh = StructuredMesh("hex", (0., 0., 0.), (1., 1., 1.), (2, 2, 2))
-  @test_throws ArgumentError FunctionSpace(mesh, HdivField, RaviartThomas)
+  mesh = UnstructuredMesh("gmsh/cube_tet10.geo")
+  V = FunctionSpace(mesh, HdivField, RaviartThomas)
+  @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
+  @test_throws ArgumentError FunctionSpace(mesh, HdivField, RaviartThomas; is_juliac_safe = true)
 end
 
-function test_hdiv_exact_solution(mesh, dirichlet, natural; inplace)
+# the fluxes through the sides of each element add up to the integral of the divergence,
+# also with the warped faces of distorted hexes
+function test_hdiv_element_fluxes(mesh)
+  mesh = deepcopy(mesh)
+  X = mesh.nodal_coords
+  for n in axes(X, 2)
+    X[:, n] .+= 0.05 .* sin.((1:size(X, 1)) .+ 3. * n)
+  end
+  dof = DofManager(ScalarFunction(FunctionSpace(mesh, HdivField, RaviartThomas), "u"))
+  V = FiniteElementContainers.function_space(dof)
+  U = _hdiv_interpolate(mesh, dof, _hdiv_linear)
+  ref_fe = FiniteElementContainers.block_reference_element(V, 1)
+  outflow = vec(sum(connectivity(V.dof_signs, 1) .* U.data[connectivity(V, 1)]; dims = 1))
+  volumes = map(eachcol(coordinate_connectivity(V, 1))) do conn
+    X_el = SVector{length(conn) * size(X, 1), Float64}(vec(X[:, conn]))
+    sum(q -> map_interpolants(ref_fe, X_el, q).JxW, 1:num_cell_quadrature_points(ref_fe))
+  end
+  @test all(>(0.), volumes)
+  @test outflow ≈ -only(_hdiv_minus_div(mesh)) * volumes
+end
+
+function test_hdiv_exact_solution(mesh, dirichlet; inplace)
+  natural = setdiff(_hdiv_side_names(mesh), dirichlet)
+  minus_div = _hdiv_minus_div(mesh)
   asm, p, Uu = _hdiv_solve(
     mesh, GradDiv(_hdiv_linear);
     inplace = inplace,
     dirichlet_bcs = _hdiv_normal_bcs(_hdiv_linear, dirichlet),
-    neumann_bcs = NeumannBC[NeumannBC("u", (_, _) -> SVector{1, Float64}(-1.), n) for n in natural]
+    neumann_bcs = NeumannBC[NeumannBC("u", (_, _) -> minus_div, n) for n in natural]
   )
   U = _hdiv_interpolate(mesh, asm.dof, _hdiv_linear)
   @test p.field.data ≈ U.data
@@ -80,8 +112,8 @@ function test_hdiv_exact_solution(mesh, dirichlet, natural; inplace)
 end
 
 # the only side set is the whole boundary, so there are no outward normals as functions of x
-function test_hdiv_unstructured(mesh, func)
-  minus_div(_, _) = SVector{1, Float64}(-1.)
+function test_hdiv_unstructured(mesh, func, boundary_size)
+  minus_div(_, _) = _hdiv_minus_div(mesh)
   asm, p, Uu = _hdiv_solve(
     mesh, GradDiv(func); neumann_bcs = NeumannBC[NeumannBC("u", minus_div, "boundary")]
   )
@@ -93,34 +125,36 @@ function test_hdiv_unstructured(mesh, func)
     dirichlet_bcs = DirichletBC[DirichletBC("u", (_, t) -> 2. + t; sideset_name = "boundary")]
   )
   bc = p.dirichlet_bcs.bc_cache
-  perimeter = 4.
-  @test dot(bc.signs, bc.vals) ≈ 2. * perimeter
-  @test dot(bc.signs, bc.vals_dot) ≈ perimeter
+  @test dot(bc.signs, bc.vals) ≈ 2. * boundary_size
+  @test dot(bc.signs, bc.vals_dot) ≈ boundary_size
   @test all(iszero, bc.vals_dot_dot)
   V = FiniteElementContainers.function_space(asm)
   outflow = sum(1:FiniteElementContainers.num_blocks(V)) do b
     sum(connectivity(V.dof_signs, b) .* p.field.data[connectivity(V, b)])
   end
-  @test outflow ≈ 2. * perimeter
+  @test outflow ≈ 2. * boundary_size
 end
 
-function test_hdiv_convergence(type)
-  exact(x) = SVector{2, Float64}(sin(pi * x[1]) * cos(pi * x[2]), cos(pi * x[1]) * sin(pi * x[2]))
-  rhs(x) = (1. + 2. * pi^2) * exact(x)
-  errors = map((9, 17, 33)) do n
-    mesh = StructuredMesh(type, (0., 0.), (1., 1.), (n, n))
+function test_hdiv_convergence(type, ND, counts)
+  exact(x::SVector{N}) where N = SVector{N, Float64}(
+    ntuple(d -> prod(ntuple(i -> i == d ? sin(pi * x[i]) : cos(pi * x[i]), Val(N))), Val(N))
+  )
+  rhs(x) = (1. + ND * pi^2) * exact(x)
+  errors = map(counts) do n
+    mesh = StructuredMesh(type, ntuple(_ -> 0., ND), ntuple(_ -> 1., ND), ntuple(_ -> n, ND))
     asm, p, Uu = _hdiv_solve(
-      mesh, GradDiv(rhs); dirichlet_bcs = _hdiv_normal_bcs(exact, ("left", "right", "bottom", "top"))
+      mesh, GradDiv(rhs); dirichlet_bcs = _hdiv_normal_bcs(exact, _hdiv_side_names(mesh))
     )
     p_exact = create_parameters(
       mesh, asm, GradDiv(exact), zeros(0);
-      dirichlet_bcs = _hdiv_normal_bcs(exact, ("left", "right", "bottom", "top"))
+      dirichlet_bcs = _hdiv_normal_bcs(exact, _hdiv_side_names(mesh))
     )
     update_bc_values!(p_exact, asm)
     assemble_scalar!(asm, energy, Uu, p_exact)
     return sqrt(sum(asm.scalar_quadrature_storage.data))
   end
-  @test all(i -> log2(errors[i] / errors[i + 1]) > 0.9, 1:2)
+  rates = map(i -> log(errors[i] / errors[i + 1]) / log((counts[i + 1] - 1) / (counts[i] - 1)), 1:length(counts) - 1)
+  @test all(>(0.9), rates)
 end
 
 function test_hdiv_assembly_paths(mesh)
@@ -288,19 +322,21 @@ function test_hdiv_unsupported(mesh)
   @test_throws ArgumentError RobinBCs(mesh, dof, RobinBC[RobinBC("u", (x, t, u) -> u, "left")])
   @test_throws ArgumentError Sources(mesh, dof, Source[Source("u", zero_func, "block_1")])
   @test_throws ArgumentError PointSourceBCs(mesh, dof, [PointSourceBC("u", (_, _) -> 0.; nodeset_name = "left")])
+  if _hdiv_dimension(mesh) == 3
+    @test_throws ArgumentError PeriodicBCs(mesh, dof, [PeriodicBC("u", "y", _hdiv_linear, "left", "right")])
+  end
 end
 
 @testset "Hdiv" begin
   test_hdiv_function_space()
-  for mesh in _hdiv_meshes()
-    for inplace in (false, true)
-      test_hdiv_exact_solution(mesh, ("left", "right", "bottom", "top"), (); inplace)
-      test_hdiv_exact_solution(mesh, ("left", "top"), ("right", "bottom"); inplace)
-      test_hdiv_exact_solution(mesh, (), ("left", "right", "bottom", "top"); inplace)
+  for mesh in (_hdiv_meshes()..., _hdiv_meshes_3d()...)
+    test_hdiv_element_fluxes(mesh)
+    for inplace in (false, true), dirichlet in (_hdiv_side_names(mesh), ("left", "top"), ())
+      test_hdiv_exact_solution(mesh, dirichlet; inplace)
     end
     test_hdiv_assembly_paths(mesh)
     test_hdiv_several_fields(mesh)
-    test_hdiv_periodic(mesh)
+    _hdiv_dimension(mesh) == 2 && test_hdiv_periodic(mesh)
     test_hdiv_block_assembler(mesh)
     test_hdiv_unsupported(mesh)
     for dev in backends
@@ -308,7 +344,11 @@ end
     end
   end
   # linear fields are not in the space on quads that are not parallelograms
-  test_hdiv_unstructured(UnstructuredMesh("gmsh/square_meshed_with_tris.msh"), _hdiv_linear)
-  test_hdiv_convergence("quad")
-  test_hdiv_convergence("tri")
+  test_hdiv_unstructured(UnstructuredMesh("gmsh/square_meshed_with_tris.msh"), _hdiv_linear, 4.)
+  test_hdiv_unstructured(UnstructuredMesh("gmsh/cube_tet.geo"), _hdiv_linear, 6.)
+  test_hdiv_unstructured(UnstructuredMesh("gmsh/cube_hex.geo"), _hdiv_linear, 6.)
+  test_hdiv_convergence("quad", 2, (9, 17, 33))
+  test_hdiv_convergence("tri", 2, (9, 17, 33))
+  test_hdiv_convergence("hex", 3, (5, 9, 13))
+  test_hdiv_convergence("tet", 3, (5, 9))
 end

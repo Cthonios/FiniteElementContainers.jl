@@ -6,7 +6,8 @@ User facing API to define a ```NeumannBC````.
 
 ```∫ v ⋅ func(x, t) dA``` is added to the residual. For an `HdivField` this is
 ```∫ (v ⋅ n) func(x, t) dA``` with the outward normal `n`, e.g. the pressure on the
-boundary in Darcy flow. `func` returns an `SVector` with one entry per field.
+boundary in Darcy flow. For an `HcurlField` it is ```∫ (v ⋅ t) func(x, t) dA``` with the
+counterclockwise tangent `t` of the element. `func` returns an `SVector` with one entry per field.
 """
 struct NeumannBC{F} <: AbstractBC{F}
   func::F
@@ -69,13 +70,13 @@ function _update_bc_values!(::FunctionSpace, b, cache::NeumannBCContainer, func,
   return _update_bc_values!(cache.vals, func, ref_fe, cache.element_conns.data, cache.sides, X, t)
 end
 
-function _update_bc_values!(fspace::FunctionSpace{B, HdivField}, b, cache::NeumannBCContainer, func, ref_fe, X, t) where B
+function _update_bc_values!(fspace::FunctionSpace{B, FT}, b, cache::NeumannBCContainer, func, ref_fe, X, t) where {B, FT <: HcurlOrHdivField}
   _, nodes, _ = _element_connectivities(fspace, b)
   (; elements, sides, vals) = cache
   fec_foraxes(vals, 2) do e
     X_el = _element_coordinates_matrix(X, _element_nodes(ref_fe, nodes, nothing, elements[e]))
     for q in 1:num_surface_quadrature_points(ref_fe)
-      interps = ReferenceFiniteElements.MappedHdivSurfaceInterpolants(ref_fe, X_el, q, sides[e])
+      interps = _side_interpolants(ref_fe, X_el, q, sides[e])
       vals[q, e] = func(interps.X_q, t)
     end
   end

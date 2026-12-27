@@ -7,7 +7,8 @@ $(TYPEDFIELDS)
 User facing API to define a ```DirichletBC```.
 
 `func(x, t)` is the value of the field. For an `HdivField` it is the component of
-the field along the outward normal of the sides in `sideset_name`.
+the field along the outward normal of the sides in `sideset_name`, and for an
+`HcurlField` the component along their counterclockwise tangent, seen from the element.
 """
 struct DirichletBC{F} <: AbstractDirichletBC{F}
   func::F
@@ -49,8 +50,9 @@ $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
 Internal implementation of dirichlet BCs
 
-On Hdiv fields there are two `nodes` for each dof, the ends of its edge, and `signs`
-is `1` where the positive direction of the dof is out of the element. Otherwise
+On Hcurl and Hdiv fields there are two `nodes` for each dof in 2D, the ends of its edge, and
+four in 3D, the corners of its face, where triangles repeat the last one. `signs` is `1` where the positive direction of the dof is counterclockwise around or out
+of the element. Otherwise
 there is one node for each dof and `signs` is empty.
 """
 struct DirichletBCContainer{
@@ -95,8 +97,8 @@ struct DirichletBCContainer{
       vals_dot = zeros(length(nodes))
       vals_dot_dot = zeros(length(nodes))
       return DirichletBCContainer(dofs, nodes, similar(dofs, 0), vals, vals_dot, vals_dot_dot)
-    elseif _field_type(function_space(dof)) == HdivField
-      return _hdiv_dirichlet_container(mesh, dof, dbc)
+    elseif _field_type(function_space(dof)) <: HcurlOrHdivField
+      return _facet_dirichlet_container(mesh, dof, dbc)
     else
       @assert false "Unsupported space type."
     end
@@ -118,17 +120,16 @@ function Base.show(io::IO, bc::DirichletBCContainer)
 end
 
 # separate function, since closures box captured variables that are reassigned anywhere in a function, which breaks --trim
-function _hdiv_dirichlet_container(mesh, dof, dbc)
+function _facet_dirichlet_container(mesh, dof, dbc)
   fspace = function_space(dof)
-  _check_2d_facets(fspace)
-  dbc.sset_name === nothing && throw(ArgumentError("Dirichlet BCs on Hdiv fields require a sideset_name"))
+  dbc.sset_name === nothing && throw(ArgumentError("Dirichlet BCs on Hcurl and Hdiv fields require a sideset_name"))
   dof_index = _dof_index_from_var_name(dof, dbc.var_name)
   all_dofs = LinearIndices(size(dof))
   dofs, nodes, signs = Int[], Int[], Int[]
   _foreach_side(mesh, dbc.sset_name) do b, e, side
-    facet, sign, n_1, n_2 = _element_facet(fspace, b, e, side)
+    facet, sign, side_nodes = _element_facet(fspace, b, e, side)
     push!(dofs, all_dofs[dof_index, facet])
-    append!(nodes, (n_1, n_2))
+    append!(nodes, side_nodes)
     push!(signs, sign)
   end
   sorted_dofs, sorted_nodes, sorted_signs = _sort_unique_dofs(dofs, nodes, signs)
@@ -231,15 +232,15 @@ $(TYPEDSIGNATURES)
 function _update_bc_values!(bc::DirichletBCContainer, func::DirichletBCFunction, X, t, bc_length::Int, offset::Int)
   backend = KA.get_backend(bc)
 
-  # specialization for Hdiv spaces
+  # specialization for Hcurl and Hdiv spaces
   if !isempty(bc.signs)
     # _update_flux_bc_values!(bc, func, X, t, bc_length, offset)
     fec_foreach(1:bc_length, KA.get_backend(bc)) do n
       i = n + offset
-      a, b, sign = bc.nodes[2 * i - 1], bc.nodes[2 * i], bc.signs[i]
-      bc.vals[i] = sign * _integrate_edge((x, _) -> func.func(x, t), X, a, b)
-      bc.vals_dot[i] = sign * _integrate_edge((x, _) -> func.func_dot(x, t), X, a, b)
-      bc.vals_dot_dot[i] = sign * _integrate_edge((x, _) -> func.func_dot_dot(x, t), X, a, b)
+      nodes, sign = bc.nodes, bc.signs[i]
+      bc.vals[i] = sign * _integrate_facet((x, _) -> func.func(x, t), X, nodes, i)
+      bc.vals_dot[i] = sign * _integrate_facet((x, _) -> func.func_dot(x, t), X, nodes, i)
+      bc.vals_dot_dot[i] = sign * _integrate_facet((x, _) -> func.func_dot_dot(x, t), X, nodes, i)
     end
     return nothing
   end
@@ -439,11 +440,11 @@ end
 
 """
 $(TYPEDSIGNATURES)
-Sorted dofs of `dof` constrained by `dbcs`. For Hdiv fields these are the dofs of
+Sorted dofs of `dof` constrained by `dbcs`. For Hcurl and Hdiv fields these are the dofs of
 the facets in the side sets of `dbcs`, other sets are not supported.
 """
 function dirichlet_dofs(mesh::AbstractMesh, dof::DofManager, dbcs::AbstractVector{<:DirichletBC})
-  if _field_type(function_space(dof)) != HdivField
+  if !(_field_type(function_space(dof)) <: HcurlOrHdivField)
     return dirichlet_dofs(DirichletBCs(mesh, dof, dbcs))
   end
 
@@ -451,7 +452,7 @@ function dirichlet_dofs(mesh::AbstractMesh, dof::DofManager, dbcs::AbstractVecto
   dofs = Int[]
   for dbc in dbcs
     dbc.sset_name === nothing && throw(ArgumentError(
-      "Dirichlet BCs on Hdiv fields require a sideset_name"
+      "Dirichlet BCs on Hcurl and Hdiv fields require a sideset_name"
     ))
     dof_index = _dof_index_from_var_name(dof, dbc.var_name)
     append!(dofs, all_dofs[dof_index, _sideset_facets(mesh, function_space(dof), dbc.sset_name)])

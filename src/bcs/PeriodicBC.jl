@@ -113,6 +113,8 @@ struct PeriodicBCContainer{
             )
         elseif _field_type(function_space(dof)) == HdivField
             return _hdiv_periodic_container(mesh, dof, pbc, dir_id, tolerance)
+        elseif _field_type(function_space(dof)) == HcurlField
+            throw(ArgumentError("Periodic BCs are not yet supported for Hcurl fields"))
         else
             @assert false "Unsupported space type."
         end
@@ -135,6 +137,8 @@ end
 function _hdiv_periodic_container(mesh, dof, pbc, dir_id, tolerance)
     fspace = function_space(dof)
     coords = mesh.nodal_coords
+    # one coordinate does not identify a face
+    size(coords, 1) == 2 || throw(ArgumentError("Periodic BCs on Hdiv fields are only supported in 2D"))
     facets_a, nodes_a = _facets_and_nodes(mesh, fspace; sset_name = pbc.side_a_sset)
     facets_b, nodes_b = _facets_and_nodes(mesh, fspace; sset_name = pbc.side_b_sset)
     key(nodes, i) = round(Int, (coords[dir_id, nodes[2 * i - 1]] + coords[dir_id, nodes[2 * i]]) / 2 / tolerance)
@@ -164,7 +168,7 @@ end
 
 function _update_bc_values!(bc::PeriodicBCContainer, func, X, t)
     if length(bc.side_b_nodes) != length(bc.side_b_dofs)
-        return _update_facet_fluxes!(bc.vals, bc.side_b_nodes, x -> func(x, t), X)
+        return _update_facet_values!(bc.vals, bc.side_b_nodes, x -> func(x, t), X)
     end
     fec_foreach(bc.vals) do n
         node = bc.side_b_nodes[n]

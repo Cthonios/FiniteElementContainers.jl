@@ -116,7 +116,7 @@ function _setup_ref_fes(
     elem_type = elem_type_map[elem_name]
     # Defaults are per block: a mesh may mix element types.
     interp = _block_interp_type(elem_name, interp_type)
-    default_p = interp === RaviartThomas ? 0 : _default_p[elem_name]
+    default_p = interp === RaviartThomas || interp === NedelecFirstKind ? 0 : _default_p[elem_name]
     p = p_degree === nothing ? default_p : p_degree
     q = q_degree === nothing ? _default_q[elem_name] : q_degree
     element = elem_type{interp, p}()
@@ -149,7 +149,8 @@ $(TYPEDEF)
 $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
 `elem_conns` has the nodes that define the coordinates of each element and
-`dof_conns` the entities that carry its dofs, e.g. its facets for an `HdivField`.
+`dof_conns` the entities that carry its dofs, e.g. its facets for an `HdivField` and
+its edges for an `HcurlField`.
 They are the same for an `H1Field`. `dof_signs` is `1` or `-1` for each entry of
 `dof_conns` if the dofs have a direction, and `nothing` otherwise.
 """
@@ -224,7 +225,7 @@ end
 """
 $(TYPEDSIGNATURES)
 Space of vector fields with continuous normal components and one dof per facet, the
-flux through it. Use `RaviartThomas` as `interp_type`, which supports 2D meshes.
+flux through it. Use `RaviartThomas` as `interp_type`, which supports 2D and 3D meshes.
 The geometry is linear, i.e. higher order nodes of the mesh are not used.
 """
 function FunctionSpace{is_juliac_safe}(
@@ -234,9 +235,44 @@ function FunctionSpace{is_juliac_safe}(
   q_degree::Union{Int, Nothing} = nothing,
 ) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType}
   elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
-  if interp_type === RaviartThomas && (is_juliac_safe || any(e -> ReferenceFiniteElements.dimension(e) != 2, elements))
-    throw(ArgumentError("RaviartThomas is only supported on 2D meshes and is not juliac-safe"))
+  if interp_type === RaviartThomas && is_juliac_safe
+    throw(ArgumentError("RaviartThomas is not juliac-safe"))
   end
+  # TODO one dof per facet, i.e. only the lowest order space
+  return _entity_function_space(
+    FunctionSpace{is_juliac_safe, HdivField}, mesh, elements, MeshTopology(mesh).facets,
+    interp_type, q_type, p_degree, q_degree
+  )
+end
+
+"""
+$(TYPEDSIGNATURES)
+Space of vector fields with continuous tangential components and one dof per edge, the
+circulation along it from its lower to its higher global node id. `interp_type` has to
+be `NedelecFirstKind`, which supports 2D meshes. The geometry is linear, i.e. higher
+order nodes of the mesh are not used.
+"""
+function FunctionSpace{is_juliac_safe}(
+  mesh::AbstractMesh, ::Type{HcurlField}, interp_type,
+  q_type::Type{QT} = GaussLobattoLegendre;
+  p_degree::Union{Int, Nothing} = nothing,
+  q_degree::Union{Int, Nothing} = nothing,
+) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType}
+  elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
+  if interp_type !== NedelecFirstKind || is_juliac_safe || any(e -> ReferenceFiniteElements.dimension(e) != 2, elements)
+    throw(ArgumentError("Hcurl spaces require NedelecFirstKind and a 2D mesh and are not juliac-safe"))
+  end
+  return _entity_function_space(
+    FunctionSpace{is_juliac_safe, HcurlField}, mesh, elements, MeshTopology(mesh).edges,
+    interp_type, q_type, p_degree, q_degree
+  )
+end
+
+# one dof for each of the entities, with a sign for each element
+function _entity_function_space(
+  type::Type{<:FunctionSpace{is_juliac_safe}}, mesh, elements, entities::MeshEntities,
+  interp_type, q_type, p_degree, q_degree
+) where is_juliac_safe
   ref_fes = _setup_ref_fes(mesh, interp_type, p_degree, q_type, q_degree, Val{is_juliac_safe}())
   coords = mesh.nodal_coords
   # vertices come first in every element type
@@ -248,12 +284,9 @@ function FunctionSpace{is_juliac_safe}(
   # elements that share a facet also share its nodes
   elem_colors = NodalColoring(mesh)
 
-  # TODO one dof per facet, i.e. only the lowest order space
-  facets = MeshTopology(mesh).facets
-
-  return FunctionSpace{is_juliac_safe, HdivField}(
+  return type(
     block_names(mesh), block_to_ref_fe_id, coords,
-    Connectivity(facets.elem_to_entities), Connectivity(facets.orientations),
+    Connectivity(entities.elem_to_entities), Connectivity(entities.orientations),
     elem_colors, conns, elem_id_maps, mesh.node_id_map, ref_fes
   )
 end
@@ -420,8 +453,8 @@ end
 
 """
 $(TYPEDSIGNATURES)
-Entities that carry the dofs of each element, e.g. nodes for an `H1Field` and
-facets for an `HdivField`. See [`coordinate_connectivity`](@ref) for the nodes.
+Entities that carry the dofs of each element, e.g. nodes for an `H1Field`, edges for an
+`HcurlField` and facets for an `HdivField`. See [`coordinate_connectivity`](@ref) for the nodes.
 """
 function connectivity(fspace::FunctionSpace)
   return fspace.dof_conns
@@ -480,7 +513,7 @@ end
 function num_entities(fspace::FunctionSpace)
   if _field_type(fspace) == H1Field
     return size(fspace.coords, 2)
-  elseif _field_type(fspace) == HdivField || _field_type(fspace) == L2Field
+  elseif _field_type(fspace) <: HcurlOrHdivField || _field_type(fspace) == L2Field
     # numbered contiguously
     return Int(maximum(fspace.dof_conns.data; init = 0))
   else
@@ -490,7 +523,7 @@ end
 
 # for code that assumes that the dofs are on the nodes
 function _check_nodal_dofs(fspace::FunctionSpace, what::String)
-  if _field_type(fspace) == HdivField || _field_type(fspace) == HcurlField || _field_type(fspace) == L2Field
+  if _field_type(fspace) <: HcurlOrHdivField || _field_type(fspace) == L2Field
     throw(ArgumentError(what * " not yet supported for Hdiv, Hcurl and L2 fields"))
   end
   return nothing
@@ -498,9 +531,7 @@ end
 
 # for the element loops
 function _check_assembly_supported(fspace::FunctionSpace)
-  if _field_type(fspace) == HcurlField
-    throw(ArgumentError("Assembly is not yet supported for Hcurl fields"))
-  elseif _field_type(fspace) == HdivField && !all(_is_raviart_thomas, values(fspace.ref_fes))
+  if _field_type(fspace) == HdivField && !all(_is_raviart_thomas, values(fspace.ref_fes))
     throw(ArgumentError("Assembly for Hdiv fields requires a function space with RaviartThomas elements"))
   end
   return nothing
