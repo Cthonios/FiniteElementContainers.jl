@@ -21,7 +21,6 @@ YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 
 [sources]
 FiniteElementContainers = {path = ".."}
-ReferenceFiniteElements = {path = "../../ReferenceFiniteElements.jl"}
 
 [compat]
 Adapt = "4"
