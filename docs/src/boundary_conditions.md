@@ -183,15 +183,27 @@ extrema(U)
 ## Hdiv fields
 
 The dofs of an `HdivField` are fluxes through the sides of the elements, so boundary values are
-integrated over the sides. This is implemented in 2D.
+integrated over the sides, which are edges in 2D and faces in 3D.
 
 | Type | Value of the function |
 |:--|:--|
 | `DirichletBC` | scalar, the component of the field along the outward normal. Only side sets. |
 | `NeumannBC` | `SVector` with one entry ``h`` per field, adds ``\int (\mathbf{v}\cdot\mathbf{n}) h \, dA`` to the residual |
-| `PeriodicBC` | `SVector`, the jump of the field |
+| `PeriodicBC` | `SVector`, the jump of the field. Only in 2D. |
 
 `RobinBC`, `Source` and `PointSourceBC` raise an `ArgumentError`.
+
+## Hcurl fields
+
+The dofs of an `HcurlField` are circulations along the edges of the elements. Boundary values use the
+unit tangent ``\mathbf{t}`` of a side, which points counterclockwise around its element. This is implemented in 2D.
+
+| Type | Value of the function |
+|:--|:--|
+| `DirichletBC` | scalar, the component of the field along ``\mathbf{t}``. Only side sets. |
+| `NeumannBC` | `SVector` with one entry ``h`` per field, adds ``\int (\mathbf{v}\cdot\mathbf{t}) h \, dA`` to the residual |
+
+The other types, including `PeriodicBC`, raise an `ArgumentError`.
 
 ## API
 

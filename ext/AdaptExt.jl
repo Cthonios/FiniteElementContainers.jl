@@ -431,7 +431,8 @@ function Adapt.adapt_structure(to, ic::FEC.InitialConditionContainer)
     return FEC.InitialConditionContainer(
         adapt(to, ic.dofs),
         adapt(to, ic.locations),
-        adapt(to, ic.vals)
+        adapt(to, ic.vals),
+        ic.tangential
     )
 end
 

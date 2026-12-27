@@ -609,10 +609,11 @@ function test_partitioned_hdiv_dofs(ranks, dir, mesh_name, sset_names)
     return nothing
 end
 
-function test_partitioned_hdiv_solve(ranks, dir, mesh_name; inplace)
+function test_partitioned_facet_dof_solve(ranks, dir, mesh_name, field_type, interp_type, Physics; inplace)
     FEC = FiniteElementContainers
     mesh_file = joinpath(dir, mesh_name)
-    physics = GradDiv(x -> SVector{2, Float64}(sin(3. * x[1] * x[2]), exp(x[2]) - x[1]))
+    func(x::SVector{ND}) where ND = SVector{ND, Float64}((sin(3. * x[1] * x[2]), exp(x[2]) - x[1], x[1] * x[ND])[1:ND])
+    physics = Physics(func)
     dbcs = DirichletBC[
         DirichletBC("u", (x, _) -> cos(2. * x[2]); sideset_name = "left"),
         DirichletBC("u", (x, _) -> x[1]^2; sideset_name = "bottom")
@@ -624,7 +625,7 @@ function test_partitioned_hdiv_solve(ranks, dir, mesh_name; inplace)
     res_func, stiff_func = inplace ? (residual!, stiffness!) : (residual, stiffness)
 
     mesh_s = UnstructuredMesh(mesh_file)
-    u_s = ScalarFunction(FunctionSpace(mesh_s, HdivField, RaviartThomas), "u")
+    u_s = ScalarFunction(FunctionSpace(mesh_s, field_type, interp_type), "u")
     asm_s = SparseMatrixAssembler(u_s)
     p_s = create_parameters(mesh_s, asm_s, physics, zeros(0); bc_kwargs...)
     update_bc_values!(p_s, asm_s)
@@ -638,7 +639,7 @@ function test_partitioned_hdiv_solve(ranks, dir, mesh_name; inplace)
     update_field_unknowns!(U_s, asm_s.dof, Uu_s)
 
     mesh = UnstructuredMesh(mesh_file, length(ranks), ranks)
-    dof = DofManager(ScalarFunction(FunctionSpace(mesh, HdivField, RaviartThomas), "u"), dbcs)
+    dof = DofManager(ScalarFunction(FunctionSpace(mesh, field_type, interp_type), "u"), dbcs)
     asm = SparseMatrixAssembler(dof; use_inplace_methods = inplace)
     p = create_parameters(mesh, asm, physics, zeros(0); bc_kwargs...)
     update_bc_values!(p, asm)
@@ -740,12 +741,12 @@ function test_partitioned_mixed_poisson(ranks, dir, mesh_name)
 end
 
 # facets between two ranks only have a value on one of them
-function test_partitioned_hdiv_interior_bcs(ranks, dir)
+function test_partitioned_facet_dof_interior_bcs(ranks, dir, field_type, interp_type, Physics)
     mesh = UnstructuredMesh(joinpath(dir, "topology_tri.g"), length(ranks), ranks)
-    u = ScalarFunction(FunctionSpace(mesh, HdivField, RaviartThomas), "u")
+    u = ScalarFunction(FunctionSpace(mesh, field_type, interp_type), "u")
     dbcs = DirichletBC[DirichletBC("u", (_, _) -> 1.; sideset_name = "interior_1")]
     asm = SparseMatrixAssembler(DofManager(u, dbcs))
-    physics = GradDiv(x -> x)
+    physics = Physics(x -> x)
     @test_throws ArgumentError create_parameters(mesh, asm, physics, zeros(0); dirichlet_bcs = dbcs)
     return nothing
 end
@@ -858,15 +859,16 @@ function test_partitioned_arrays_ext(distribute)
         test_partitioned_hdiv_dofs(ranks, dir, "topology_strip.g", ["left", "right", "top"])
     end
 
-    @testset "Hdiv solve, inplace = $inplace" for inplace in (false, true)
-        for name in ("tri", "strip")
-            test_partitioned_hdiv_solve(ranks, dir, "topology_$name.g"; inplace = inplace)
+    @testset "$(args[1]) solve, inplace = $inplace" for inplace in (false, true),
+            args in ((HcurlField, NedelecFirstKind, CurlCurl), (HdivField, RaviartThomas, GradDiv))
+        for name in (args[1] == HdivField ? ("tri", "strip", "hex", "tet") : ("tri", "strip"))
+            test_partitioned_facet_dof_solve(ranks, dir, "topology_$name.g", args...; inplace = inplace)
         end
-        inplace || test_partitioned_hdiv_interior_bcs(ranks, dir)
+        inplace || test_partitioned_facet_dof_interior_bcs(ranks, dir, args...)
     end
 
     @testset "Mixed Poisson" begin
-        for name in ("tri", "strip")
+        for name in ("tri", "strip", "hex", "tet")
             test_partitioned_mixed_poisson(ranks, dir, "topology_$name.g")
         end
     end

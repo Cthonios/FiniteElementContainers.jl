@@ -339,7 +339,7 @@ end
 """
 $(TYPEDEF)
 $(TYPEDSIGNATURES)
-Implementation of fields that live in Hdiv spaces.
+Implementation of fields that live in Hcurl spaces.
 """
 struct HcurlField{T, D, NF} <: AbstractContinuousField{T, D, NF}
     data::D
@@ -386,6 +386,9 @@ struct HdivField{T, D, NF} <: AbstractContinuousField{T, D, NF}
         return HdivField{eltype(data), typeof(data), NF}(data)
     end
 end
+
+# fields with signed dofs on the sides of the elements in 2D
+const HcurlOrHdivField = Union{HcurlField, HdivField}
 
 ######################################################################################################
 # L2Field

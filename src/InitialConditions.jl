@@ -7,7 +7,7 @@ $(TYPEDSIGNATURES)
 $(TYPEDFIELDS)
 User facing API to define a ```InitialCondition```.
 
-`func(x)` is the value of the field, which is an `SVector` for an `HdivField`.
+`func(x)` is the value of the field, which is an `SVector` for an `HcurlField` or `HdivField`.
 """
 struct InitialCondition{F} <: AbstractInitialCondition{F}
     func::F
@@ -55,6 +55,7 @@ struct InitialConditionContainer{
     dofs::IV
     locations::IV
     vals::RV
+    tangential::Bool
 
     # NOTE hardcoded to H1Field behavior the way
     # TODO maybe we should initialize things off of fspaces?
@@ -84,14 +85,15 @@ struct InitialConditionContainer{
             nodes = nodes[dof_perm]
 
             vals = zeros(length(dofs))
-            new{typeof(dofs), typeof(vals)}(dofs, nodes, vals)
-        elseif _field_type(function_space(dof)) == HdivField
-            # return _hdiv_ic_container(mesh, dof, ic)
+            new{typeof(dofs), typeof(vals)}(dofs, nodes, vals, false)
+        elseif _field_type(function_space(dof)) <: HcurlOrHdivField
             facets, nodes = _facets_and_nodes(
                 mesh, function_space(dof); block_name = ic.block_name, sset_name = ic.sset_name
             )
             dofs = LinearIndices(size(dof))[_dof_index_from_var_name(dof, ic.var_name), facets]
-            return InitialConditionContainer(dofs, nodes, zeros(length(dofs)))
+            return InitialConditionContainer(
+                dofs, nodes, zeros(length(dofs)), _field_type(function_space(dof)) == HcurlField
+            )
         else
             @assert false "Unsupported field type."
         end
@@ -102,8 +104,8 @@ struct InitialConditionContainer{
     # `adapt_structure` below has no method to call and moving a parameter set
     # containing initial conditions to a device fails with a MethodError -- i.e.
     # initial conditions could not be placed on a GPU at all.
-    function InitialConditionContainer(dofs, locations, vals)
-        new{typeof(dofs), typeof(vals)}(dofs, locations, vals)
+    function InitialConditionContainer(dofs, locations, vals, tangential::Bool = false)
+        new{typeof(dofs), typeof(vals)}(dofs, locations, vals, tangential)
     end
 end
 
@@ -130,7 +132,7 @@ end
 
 function _update_ic_values!(ic::InitialConditionContainer, func, X)
     if length(ic.locations) != length(ic.dofs)
-        return _update_facet_fluxes!(ic.vals, ic.locations, func, X)
+        return _update_facet_values!(ic.vals, ic.locations, func, X, ic.tangential)
     end
     fec_foreach(ic.locations) do n
         ND = num_fields(X)

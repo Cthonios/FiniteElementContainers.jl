@@ -140,6 +140,7 @@ export create_parameters
 export AbstractPhysics
 export create_initial_state
 export create_properties
+export interpolate_field_curls
 export interpolate_field_divergences
 export interpolate_field_gradients
 export interpolate_field_values
@@ -187,7 +188,9 @@ export current_time
 export Lagrange
 export MappedH1OrL2Interpolants
 export MappedH1OrL2SurfaceInterpolants
+export MappedHcurlInterpolants
 export MappedHdivInterpolants
+export NedelecFirstKind
 export RaviartThomas
 
 # dependencies
