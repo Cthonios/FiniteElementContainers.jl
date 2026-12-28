@@ -38,6 +38,28 @@ FiniteElementContainers.block_quadrature_size(V, 1) # quadrature points, element
 The polynomial degree has to match the number of nodes per element in the mesh. Setting `p_degree`
 does not add nodes to the mesh.
 
+## Coloring
+
+Elements that share a dof must not add to it at the same time. The `coloring` of the function space
+decides how the assembly of vectors, matrix actions and diagonals prevents that:
+
+- `DofColoring`, the default, runs one kernel for each color, whose elements share no dofs. The results are
+  the same in each run.
+- `NoColoring` runs one kernel for all elements, which adds to the dofs atomically. The order of the additions
+  varies, so results differ by round-off between runs.
+
+```@example fspace
+V_atomic = FunctionSpace(mesh, H1Field, Lagrange; coloring = NoColoring)
+FiniteElementContainers.num_colors(V), FiniteElementContainers.num_colors(V_atomic)
+```
+
+A node needs as many colors as it has elements, often more than 40 in a mesh of tetrahedra, and each color is a
+separate kernel on a GPU. `NoColoring` is usually faster there. On CPU threads `DofColoring` is usually as fast or
+faster, in particular for in-place kernels.
+
+All fields of a `BlockSparseMatrixAssembler` need the same choice. In-place kernels can only use `+=` and `-=` on
+their element vector with `NoColoring`, not set its entries.
+
 ## Rigid body modes
 
 `rigid_body_modes` returns the rigid body modes of a displacement field, for example to check an

@@ -1,432 +1,432 @@
-FEC default	hex8	total	9.402703276
-FEC default	hex8	load	1.505926378
-FEC default	hex8	wall	7.642359988
-FEC default	hex8	compile	6.124675456
-FEC default	hex8	residual	0.2756747820000002
-FEC default	hex8	stiffness	0.71624645
-FEC default	hex8	linsolve	0.5194847240000003
-FEC default	hex8	gc	0.476333283
-FEC default	hex8	bytes	1736694128
-FEC default	hex8	its	300
-FEC default	hex8	cg	13682
-FEC default	hex8	normU	1.6366575423707106
-FEC in-place	hex8	total	8.284716179
-FEC in-place	hex8	load	1.503225056
-FEC in-place	hex8	wall	6.527233875
-FEC in-place	hex8	compile	5.218017004
-FEC in-place	hex8	residual	0.126911492
-FEC in-place	hex8	stiffness	0.6113226400000003
-FEC in-place	hex8	linsolve	0.5648946299999997
-FEC in-place	hex8	gc	0.402141362
-FEC in-place	hex8	bytes	1513118520
+FEC in-place	hex8	load	1.547838661
+FEC in-place	hex8	compile	5.712748471
+FEC in-place	hex8	run	1.222879889
+FEC in-place	hex8	run_compile	0.0
+FEC in-place	hex8	residual	0.12652190500000002
+FEC in-place	hex8	stiffness	0.6009364729999997
+FEC in-place	hex8	linsolve	0.49086221300000005
+FEC in-place	hex8	gc	0.0
+FEC in-place	hex8	bytes	71202872
 FEC in-place	hex8	its	300
 FEC in-place	hex8	cg	13709
 FEC in-place	hex8	normU	1.6366575423707106
-Ferrite	hex8	total	9.510277009
-Ferrite	hex8	load	0.421339648
-Ferrite	hex8	wall	8.872821714
-Ferrite	hex8	compile	6.515276236
-Ferrite	hex8	residual	0.1897571779999999
-Ferrite	hex8	stiffness	1.4473852339999993
-Ferrite	hex8	linsolve	0.7118310300000001
-Ferrite	hex8	gc	0.394669828
-Ferrite	hex8	bytes	1741968248
+FEC default	hex8	load	1.549581541
+FEC default	hex8	compile	6.547522922
+FEC default	hex8	run	1.494836959
+FEC default	hex8	run_compile	0.0
+FEC default	hex8	residual	0.27554379600000006
+FEC default	hex8	stiffness	0.7148706829999999
+FEC default	hex8	linsolve	0.5000056319999999
+FEC default	hex8	gc	0.0
+FEC default	hex8	bytes	71202696
+FEC default	hex8	its	300
+FEC default	hex8	cg	13682
+FEC default	hex8	normU	1.6366575423707106
+Ferrite	hex8	load	0.429875267
+Ferrite	hex8	compile	6.45819066
+Ferrite	hex8	run	2.389623416
+Ferrite	hex8	run_compile	0.0
+Ferrite	hex8	residual	0.18908151500000017
+Ferrite	hex8	stiffness	1.4436272240000003
+Ferrite	hex8	linsolve	0.7499413809999995
+Ferrite	hex8	gc	0.000866975
+Ferrite	hex8	bytes	71800584
 Ferrite	hex8	its	300
 Ferrite	hex8	cg	13728
 Ferrite	hex8	normU	1.6366575423707093
-Gridap	hex8	total	28.789041182
-Gridap	hex8	load	1.438969507
-Gridap	hex8	wall	27.165315348
-Gridap	hex8	compile	18.890948895
-Gridap	hex8	residual	0.8701362619999995
-Gridap	hex8	stiffness	6.870220385999999
-Gridap	hex8	linsolve	0.5160050210000003
-Gridap	hex8	gc	1.431268827
-Gridap	hex8	bytes	7282408752
+Gridap	hex8	load	1.440296058
+Gridap	hex8	compile	19.021798946
+Gridap	hex8	run	8.86130505
+Gridap	hex8	run_compile	0.0
+Gridap	hex8	residual	0.8981506620000008
+Gridap	hex8	stiffness	7.401461292999999
+Gridap	hex8	linsolve	0.552168267
+Gridap	hex8	gc	0.019898691
+Gridap	hex8	bytes	582118552
 Gridap	hex8	its	300
 Gridap	hex8	cg	13700
 Gridap	hex8	normU	1.6366575423707093
-FinEtools	hex8	total	5.923640358
-FinEtools	hex8	load	0.593116619
-FinEtools	hex8	wall	5.094680406
-FinEtools	hex8	compile	3.595719992
-FinEtools	hex8	residual	0.1498624619999999
-FinEtools	hex8	stiffness	0.8364971910000004
-FinEtools	hex8	linsolve	0.5094605120000001
-FinEtools	hex8	gc	0.371731513
-FinEtools	hex8	bytes	3730891720
+FinEtools	hex8	load	0.603604311
+FinEtools	hex8	compile	3.665926538
+FinEtools	hex8	run	1.485958033
+FinEtools	hex8	run_compile	0.0
+FinEtools	hex8	residual	0.153052912
+FinEtools	hex8	stiffness	0.7900560279999994
+FinEtools	hex8	linsolve	0.5393851419999997
+FinEtools	hex8	gc	0.066762527
+FinEtools	hex8	bytes	2708477744
 FinEtools	hex8	its	300
 FinEtools	hex8	cg	13756
 FinEtools	hex8	normU	1.6366575423707093
-LowLevelFEM	hex8	total	7.056877419
-LowLevelFEM	hex8	load	0.818276096
-LowLevelFEM	hex8	wall	6.04401217
-LowLevelFEM	hex8	compile	2.717170069
-LowLevelFEM	hex8	residual	2.531690662000001
-LowLevelFEM	hex8	stiffness	0.247541751
-LowLevelFEM	hex8	linsolve	0.543639204
-LowLevelFEM	hex8	gc	0.343849131
-LowLevelFEM	hex8	bytes	4678794032
+LowLevelFEM	hex8	load	0.820897389
+LowLevelFEM	hex8	compile	2.75153669
+LowLevelFEM	hex8	run	3.296865887
+LowLevelFEM	hex8	run_compile	0.0
+LowLevelFEM	hex8	residual	2.4950694699999993
+LowLevelFEM	hex8	stiffness	0.23102528100000008
+LowLevelFEM	hex8	linsolve	0.5676302879999997
+LowLevelFEM	hex8	gc	0.114238922
+LowLevelFEM	hex8	bytes	3913994152
 LowLevelFEM	hex8	its	300
 LowLevelFEM	hex8	cg	13693
 LowLevelFEM	hex8	normU	1.6366575423707093
-FEC default	hex16	total	34.649601508
-FEC default	hex16	load	1.502709491
-FEC default	hex16	wall	32.892864845
-FEC default	hex16	compile	6.054340217
-FEC default	hex16	residual	2.1983860979999994
-FEC default	hex16	stiffness	7.909744844000005
-FEC default	hex16	linsolve	16.682292635999996
-FEC default	hex16	gc	0.550624179
-FEC default	hex16	bytes	2149245000
-FEC default	hex16	its	300
-FEC default	hex16	cg	26994
-FEC default	hex16	normU	4.189211102538191
-FEC in-place	hex16	total	31.445691937
-FEC in-place	hex16	load	1.503844661
-FEC in-place	hex16	wall	29.687484316
-FEC in-place	hex16	compile	5.267803006
-FEC in-place	hex16	residual	1.0124691440000004
-FEC in-place	hex16	stiffness	7.010396541000008
-FEC in-place	hex16	linsolve	16.348262889
-FEC in-place	hex16	gc	0.42727285
-FEC in-place	hex16	bytes	1925667592
+FEC in-place	hex16	load	1.553575783
+FEC in-place	hex16	compile	5.669129356
+FEC in-place	hex16	run	24.273744032
+FEC in-place	hex16	run_compile	0.0
+FEC in-place	hex16	residual	1.0074344380000002
+FEC in-place	hex16	stiffness	7.0657180699999955
+FEC in-place	hex16	linsolve	16.167126943000007
+FEC in-place	hex16	gc	0.0827459
+FEC in-place	hex16	bytes	484026456
 FEC in-place	hex16	its	300
 FEC in-place	hex16	cg	26999
 FEC in-place	hex16	normU	4.189211102538191
-Ferrite	hex16	total	38.691742349
-Ferrite	hex16	load	0.420512697
-Ferrite	hex16	wall	38.055445135
-Ferrite	hex16	compile	6.50463318
-Ferrite	hex16	residual	1.5053596689999997
-Ferrite	hex16	stiffness	11.786483956999994
-Ferrite	hex16	linsolve	18.191389243000007
-Ferrite	hex16	gc	0.412149324
-Ferrite	hex16	bytes	2223702136
+FEC default	hex16	load	1.551797911
+FEC default	hex16	compile	6.568010741
+FEC default	hex16	run	26.173349211
+FEC default	hex16	run_compile	0.0
+FEC default	hex16	residual	2.196075771000001
+FEC default	hex16	stiffness	7.948607549000001
+FEC default	hex16	linsolve	15.997003684999997
+FEC default	hex16	gc	0.079928196
+FEC default	hex16	bytes	484030472
+FEC default	hex16	its	300
+FEC default	hex16	cg	26994
+FEC default	hex16	normU	4.189211102538191
+Ferrite	hex16	load	0.430266139
+Ferrite	hex16	compile	6.462824128
+Ferrite	hex16	run	31.271463718
+Ferrite	hex16	run_compile	0.0
+Ferrite	hex16	residual	1.508015734
+Ferrite	hex16	stiffness	11.597725886999996
+Ferrite	hex16	linsolve	18.082250457999997
+Ferrite	hex16	gc	0.016133085
+Ferrite	hex16	bytes	553506240
 Ferrite	hex16	its	300
 Ferrite	hex16	cg	27002
 Ferrite	hex16	normU	4.189211102538187
-Gridap	hex16	total	98.836769933
-Gridap	hex16	load	1.435954842
-Gridap	hex16	wall	97.216632847
-Gridap	hex16	compile	18.787980927
-Gridap	hex16	residual	6.683415887000002
-Gridap	hex16	stiffness	55.47497087
-Gridap	hex16	linsolve	16.230880528
-Gridap	hex16	gc	1.414515309
-Gridap	hex16	bytes	7656063520
+Gridap	hex16	load	1.440440903
+Gridap	hex16	compile	18.961191085
+Gridap	hex16	run	81.46661181
+Gridap	hex16	run_compile	0.0
+Gridap	hex16	residual	6.699578231000005
+Gridap	hex16	stiffness	58.499246719999974
+Gridap	hex16	linsolve	16.234117421000008
+Gridap	hex16	gc	0.038778916
+Gridap	hex16	bytes	955873240
 Gridap	hex16	its	300
 Gridap	hex16	cg	26998
 Gridap	hex16	normU	4.189211102538187
-FinEtools	hex16	total	31.2019973
-FinEtools	hex16	load	0.59431635
-FinEtools	hex16	wall	30.37155351
-FinEtools	hex16	compile	3.607502866
-FinEtools	hex16	residual	1.2366574839999998
-FinEtools	hex16	stiffness	9.188472590000003
-FinEtools	hex16	linsolve	16.327205173999985
-FinEtools	hex16	gc	2.061262532
-FinEtools	hex16	bytes	22535511776
+FinEtools	hex16	load	0.606137113
+FinEtools	hex16	compile	3.656011818
+FinEtools	hex16	run	26.603729337
+FinEtools	hex16	run_compile	0.0
+FinEtools	hex16	residual	1.185650212
+FinEtools	hex16	stiffness	9.259838182999998
+FinEtools	hex16	linsolve	16.147170240999994
+FinEtools	hex16	gc	1.767830672
+FinEtools	hex16	bytes	21513141272
 FinEtools	hex16	its	300
 FinEtools	hex16	cg	27003
 FinEtools	hex16	normU	4.189211102538187
-LowLevelFEM	hex16	total	47.558140802
-LowLevelFEM	hex16	load	0.819081977
-LowLevelFEM	hex16	wall	46.544463374
-LowLevelFEM	hex16	compile	2.771327693
-LowLevelFEM	hex16	residual	25.123403067000012
-LowLevelFEM	hex16	stiffness	2.269972192000002
-LowLevelFEM	hex16	linsolve	16.363448973000004
-LowLevelFEM	hex16	gc	3.886867304
-LowLevelFEM	hex16	bytes	32212939408
+LowLevelFEM	hex16	load	0.825465783
+LowLevelFEM	hex16	compile	2.750831882
+LowLevelFEM	hex16	run	43.460689496
+LowLevelFEM	hex16	run_compile	0.0
+LowLevelFEM	hex16	residual	24.60832399099999
+LowLevelFEM	hex16	stiffness	2.561431257000001
+LowLevelFEM	hex16	linsolve	16.275083477999992
+LowLevelFEM	hex16	gc	3.458405847
+LowLevelFEM	hex16	bytes	31448160240
 LowLevelFEM	hex16	its	300
 LowLevelFEM	hex16	cg	26999
 LowLevelFEM	hex16	normU	4.189211102538187
-FEC default	hex24	total	124.220660999
-FEC default	hex24	load	1.501938017
-FEC default	hex24	wall	122.464311387
-FEC default	hex24	compile	6.012370489
-FEC default	hex24	residual	7.639281775000006
-FEC default	hex24	stiffness	27.182877788000003
-FEC default	hex24	linsolve	81.39811988200002
-FEC default	hex24	gc	0.545247678
-FEC default	hex24	bytes	3402602816
-FEC default	hex24	its	300
-FEC default	hex24	cg	40218
-FEC default	hex24	normU	7.436015234118804
-FEC in-place	hex24	total	116.040295296
-FEC in-place	hex24	load	1.50777064
-FEC in-place	hex24	wall	114.278288768
-FEC in-place	hex24	compile	5.154762036
-FEC in-place	hex24	residual	3.406895206999999
-FEC in-place	hex24	stiffness	23.795429798
-FEC in-place	hex24	linsolve	81.68970187799994
-FEC in-place	hex24	gc	0.476554578
-FEC in-place	hex24	bytes	3179043704
+FEC in-place	hex24	load	1.553928876
+FEC in-place	hex24	compile	5.644067951
+FEC in-place	hex24	run	109.659676703
+FEC in-place	hex24	run_compile	0.0
+FEC in-place	hex24	residual	3.4911529620000006
+FEC in-place	hex24	stiffness	24.10274404900001
+FEC in-place	hex24	linsolve	81.89530787300008
+FEC in-place	hex24	gc	0.161849914
+FEC in-place	hex24	bytes	1738082296
 FEC in-place	hex24	its	300
 FEC in-place	hex24	cg	40216
 FEC in-place	hex24	normU	7.436015234118804
-Ferrite	hex24	total	142.371242341
-Ferrite	hex24	load	0.421265684
-Ferrite	hex24	wall	141.734045759
-Ferrite	hex24	compile	6.497047841
-Ferrite	hex24	residual	5.165297978000007
-Ferrite	hex24	stiffness	40.344648541000026
-Ferrite	hex24	linsolve	89.300426228
-Ferrite	hex24	gc	0.486462951
-Ferrite	hex24	bytes	3141950112
+FEC default	hex24	load	1.55337225
+FEC default	hex24	compile	6.565788976
+FEC default	hex24	run	118.003460948
+FEC default	hex24	run_compile	0.0
+FEC default	hex24	residual	7.464746092000003
+FEC default	hex24	stiffness	27.248601307000005
+FEC default	hex24	linsolve	83.18236467599993
+FEC default	hex24	gc	0.161421954
+FEC default	hex24	bytes	1738082296
+FEC default	hex24	its	300
+FEC default	hex24	cg	40218
+FEC default	hex24	normU	7.436015234118804
+Ferrite	hex24	load	0.429845553
+Ferrite	hex24	compile	6.462373598
+Ferrite	hex24	run	136.108974965
+Ferrite	hex24	run_compile	0.0
+Ferrite	hex24	residual	5.182371549999997
+Ferrite	hex24	stiffness	40.067182738
+Ferrite	hex24	linsolve	90.46613935299995
+Ferrite	hex24	gc	0.083043623
+Ferrite	hex24	bytes	1471778352
 Ferrite	hex24	its	300
 Ferrite	hex24	cg	40221
 Ferrite	hex24	normU	7.436015234118798
-Gridap	hex24	total	279.967503301
-Gridap	hex24	load	1.435594418
-Gridap	hex24	wall	278.347656875
-Gridap	hex24	compile	18.637355111
-Gridap	hex24	residual	17.21429888599999
-Gridap	hex24	stiffness	159.586252948
-Gridap	hex24	linsolve	82.80621028200002
-Gridap	hex24	gc	1.535796399
-Gridap	hex24	bytes	8798560368
+Gridap	hex24	load	1.440817416
+Gridap	hex24	compile	18.830144284
+Gridap	hex24	run	287.476318499
+Gridap	hex24	run_compile	0.0
+Gridap	hex24	residual	20.939587191000005
+Gridap	hex24	stiffness	184.62594120100002
+Gridap	hex24	linsolve	81.81041460000004
+Gridap	hex24	gc	0.241816293
+Gridap	hex24	bytes	2098301928
 Gridap	hex24	its	300
 Gridap	hex24	cg	40219
 Gridap	hex24	normU	7.436015234118798
-FinEtools	hex24	total	121.898523976
-FinEtools	hex24	load	0.592605414
-FinEtools	hex24	wall	121.070452961
-FinEtools	hex24	compile	3.648332046
-FinEtools	hex24	residual	4.002889956999999
-FinEtools	hex24	stiffness	31.22028529100002
-FinEtools	hex24	linsolve	82.16765767900002
-FinEtools	hex24	gc	5.343425204
-FinEtools	hex24	bytes	73691918128
+FinEtools	hex24	load	0.60414433
+FinEtools	hex24	compile	3.665560555
+FinEtools	hex24	run	117.94927447
+FinEtools	hex24	run_compile	0.0
+FinEtools	hex24	residual	4.005670229999999
+FinEtools	hex24	stiffness	31.604415436000018
+FinEtools	hex24	linsolve	82.30918731899999
+FinEtools	hex24	gc	5.17825277
+FinEtools	hex24	bytes	72669775608
 FinEtools	hex24	its	300
 FinEtools	hex24	cg	40218
 FinEtools	hex24	normU	7.436015234118798
-LowLevelFEM	hex24	total	182.209083603
-LowLevelFEM	hex24	load	0.820065096
-LowLevelFEM	hex24	wall	181.194006375
-LowLevelFEM	hex24	compile	2.714352904
-LowLevelFEM	hex24	residual	85.23111938200006
-LowLevelFEM	hex24	stiffness	10.182093634000001
-LowLevelFEM	hex24	linsolve	83.02203248099995
-LowLevelFEM	hex24	gc	12.88822553
-LowLevelFEM	hex24	bytes	106825235816
+LowLevelFEM	hex24	load	0.821487015
+LowLevelFEM	hex24	compile	2.746740014
+LowLevelFEM	hex24	run	177.933592284
+LowLevelFEM	hex24	run_compile	0.0
+LowLevelFEM	hex24	residual	86.31272612100003
+LowLevelFEM	hex24	stiffness	8.804388325999994
+LowLevelFEM	hex24	linsolve	82.772542771
+LowLevelFEM	hex24	gc	12.675884789
+LowLevelFEM	hex24	bytes	106060436656
 LowLevelFEM	hex24	its	300
 LowLevelFEM	hex24	cg	40216
 LowLevelFEM	hex24	normU	7.436015234118798
-FEC default	hex8	total	9.410225907
-FEC default	hex8	load	1.503103131
-FEC default	hex8	wall	7.652568134
-FEC default	hex8	compile	6.123873816
-FEC default	hex8	residual	0.27743835099999986
-FEC default	hex8	stiffness	0.7264658730000002
-FEC default	hex8	linsolve	0.5185243989999998
-FEC default	hex8	gc	0.476741509
-FEC default	hex8	bytes	1736694208
-FEC default	hex8	its	300
-FEC default	hex8	cg	13682
-FEC default	hex8	normU	1.6366575423707106
-FEC in-place	hex8	total	8.29072293
-FEC in-place	hex8	load	1.502911773
-FEC in-place	hex8	wall	6.533284335
-FEC in-place	hex8	compile	5.223857836
-FEC in-place	hex8	residual	0.12698860799999995
-FEC in-place	hex8	stiffness	0.6051693400000002
-FEC in-place	hex8	linsolve	0.5710062570000004
-FEC in-place	hex8	gc	0.39969444
-FEC in-place	hex8	bytes	1513116432
+FEC in-place	hex8	load	1.549574264
+FEC in-place	hex8	compile	5.70983741
+FEC in-place	hex8	run	1.234803649
+FEC in-place	hex8	run_compile	0.0
+FEC in-place	hex8	residual	0.12665560600000003
+FEC in-place	hex8	stiffness	0.6148908660000002
+FEC in-place	hex8	linsolve	0.48882719199999997
+FEC in-place	hex8	gc	0.0
+FEC in-place	hex8	bytes	71203240
 FEC in-place	hex8	its	300
 FEC in-place	hex8	cg	13709
 FEC in-place	hex8	normU	1.6366575423707106
-Ferrite	hex8	total	9.534448575
-Ferrite	hex8	load	0.421696486
-Ferrite	hex8	wall	8.896111433
-Ferrite	hex8	compile	6.536026429
-Ferrite	hex8	residual	0.19001975599999993
-Ferrite	hex8	stiffness	1.4407384600000006
-Ferrite	hex8	linsolve	0.7206915519999995
-Ferrite	hex8	gc	0.394471548
-Ferrite	hex8	bytes	1741966032
+FEC default	hex8	load	1.547529048
+FEC default	hex8	compile	6.550837272
+FEC default	hex8	run	1.498623338
+FEC default	hex8	run_compile	0.0
+FEC default	hex8	residual	0.2769224189999997
+FEC default	hex8	stiffness	0.7168191969999996
+FEC default	hex8	linsolve	0.5006271169999998
+FEC default	hex8	gc	0.0
+FEC default	hex8	bytes	71202600
+FEC default	hex8	its	300
+FEC default	hex8	cg	13682
+FEC default	hex8	normU	1.6366575423707106
+Ferrite	hex8	load	0.429223588
+Ferrite	hex8	compile	6.461288168
+Ferrite	hex8	run	2.346969548
+Ferrite	hex8	run_compile	0.0
+Ferrite	hex8	residual	0.19026449199999984
+Ferrite	hex8	stiffness	1.4476894489999996
+Ferrite	hex8	linsolve	0.702197777
+Ferrite	hex8	gc	0.000857046
+Ferrite	hex8	bytes	71800616
 Ferrite	hex8	its	300
 Ferrite	hex8	cg	13728
 Ferrite	hex8	normU	1.6366575423707093
-Gridap	hex8	total	29.308025487
-Gridap	hex8	load	1.437955498
-Gridap	hex8	wall	27.685084573
-Gridap	hex8	compile	18.780509093
-Gridap	hex8	residual	0.8978110289999996
-Gridap	hex8	stiffness	7.438027466999997
-Gridap	hex8	linsolve	0.5507258280000004
-Gridap	hex8	gc	1.393182016
-Gridap	hex8	bytes	7282427328
+Gridap	hex8	load	1.443704129
+Gridap	hex8	compile	18.961515335
+Gridap	hex8	run	8.242285695
+Gridap	hex8	run_compile	0.0
+Gridap	hex8	residual	0.8295404399999995
+Gridap	hex8	stiffness	6.863387428000005
+Gridap	hex8	linsolve	0.5398597920000002
+Gridap	hex8	gc	0.019855564
+Gridap	hex8	bytes	582020024
 Gridap	hex8	its	300
 Gridap	hex8	cg	13700
 Gridap	hex8	normU	1.6366575423707093
-FinEtools	hex8	total	5.928515061
-FinEtools	hex8	load	0.594793289
-FinEtools	hex8	wall	5.098015436
-FinEtools	hex8	compile	3.605616186
-FinEtools	hex8	residual	0.15453105999999983
-FinEtools	hex8	stiffness	0.8105376520000005
-FinEtools	hex8	linsolve	0.5224823309999999
-FinEtools	hex8	gc	0.370386992
-FinEtools	hex8	bytes	3730893864
+FinEtools	hex8	load	0.602844991
+FinEtools	hex8	compile	3.674332934
+FinEtools	hex8	run	1.446839649
+FinEtools	hex8	run_compile	0.0
+FinEtools	hex8	residual	0.15288456900000005
+FinEtools	hex8	stiffness	0.7761404300000003
+FinEtools	hex8	linsolve	0.5138610570000004
+FinEtools	hex8	gc	0.065403486
+FinEtools	hex8	bytes	2708477744
 FinEtools	hex8	its	300
 FinEtools	hex8	cg	13756
 FinEtools	hex8	normU	1.6366575423707093
-LowLevelFEM	hex8	total	7.033528715
-LowLevelFEM	hex8	load	0.820325529
-LowLevelFEM	hex8	wall	6.018185472
-LowLevelFEM	hex8	compile	2.720298928
-LowLevelFEM	hex8	residual	2.5269007260000023
-LowLevelFEM	hex8	stiffness	0.22603416899999995
-LowLevelFEM	hex8	linsolve	0.5410687059999998
-LowLevelFEM	hex8	gc	0.341730153
-LowLevelFEM	hex8	bytes	4678789768
+LowLevelFEM	hex8	load	0.822661195
+LowLevelFEM	hex8	compile	2.756587107
+LowLevelFEM	hex8	run	3.300908469
+LowLevelFEM	hex8	run_compile	0.0
+LowLevelFEM	hex8	residual	2.497105928000001
+LowLevelFEM	hex8	stiffness	0.23846763499999993
+LowLevelFEM	hex8	linsolve	0.5622701680000002
+LowLevelFEM	hex8	gc	0.115211977
+LowLevelFEM	hex8	bytes	3913992072
 LowLevelFEM	hex8	its	300
 LowLevelFEM	hex8	cg	13693
 LowLevelFEM	hex8	normU	1.6366575423707093
-FEC default	hex16	total	34.176113876
-FEC default	hex16	load	1.503661356
-FEC default	hex16	wall	32.418709249
-FEC default	hex16	compile	6.049906406
-FEC default	hex16	residual	2.2093868060000004
-FEC default	hex16	stiffness	7.922216136000008
-FEC default	hex16	linsolve	16.175293963
-FEC default	hex16	gc	0.55111537
-FEC default	hex16	bytes	2149248320
-FEC default	hex16	its	300
-FEC default	hex16	cg	26994
-FEC default	hex16	normU	4.189211102538191
-FEC in-place	hex16	total	31.394447347
-FEC in-place	hex16	load	1.503753497
-FEC in-place	hex16	wall	29.636661665
-FEC in-place	hex16	compile	5.278084643
-FEC in-place	hex16	residual	1.0164689630000003
-FEC in-place	hex16	stiffness	7.081808066
-FEC in-place	hex16	linsolve	16.211722588000004
-FEC in-place	hex16	gc	0.42782387
-FEC in-place	hex16	bytes	1925651344
+FEC in-place	hex16	load	1.551861282
+FEC in-place	hex16	compile	5.733853841
+FEC in-place	hex16	run	24.378416618
+FEC in-place	hex16	run_compile	0.0
+FEC in-place	hex16	residual	1.0117693169999993
+FEC in-place	hex16	stiffness	6.962529281000002
+FEC in-place	hex16	linsolve	16.36845853300002
+FEC in-place	hex16	gc	0.082451476
+FEC in-place	hex16	bytes	484030488
 FEC in-place	hex16	its	300
 FEC in-place	hex16	cg	26999
 FEC in-place	hex16	normU	4.189211102538191
-Ferrite	hex16	total	38.896018612
-Ferrite	hex16	load	0.421837096
-Ferrite	hex16	wall	38.257623465
-Ferrite	hex16	compile	6.520827603
-Ferrite	hex16	residual	1.5086756480000008
-Ferrite	hex16	stiffness	11.570642363999996
-Ferrite	hex16	linsolve	18.587270761999992
-Ferrite	hex16	gc	0.419464504
-Ferrite	hex16	bytes	2223675944
+FEC default	hex16	load	1.549556698
+FEC default	hex16	compile	6.49827733
+FEC default	hex16	run	27.005164021
+FEC default	hex16	run_compile	0.0
+FEC default	hex16	residual	2.302339814
+FEC default	hex16	stiffness	7.947601851999999
+FEC default	hex16	linsolve	16.722378054999997
+FEC default	hex16	gc	0.078956223
+FEC default	hex16	bytes	484030456
+FEC default	hex16	its	300
+FEC default	hex16	cg	26994
+FEC default	hex16	normU	4.189211102538191
+Ferrite	hex16	load	0.429417149
+Ferrite	hex16	compile	6.465763212
+Ferrite	hex16	run	30.973087072
+Ferrite	hex16	run_compile	0.0
+Ferrite	hex16	residual	1.5046441310000012
+Ferrite	hex16	stiffness	11.665958055999996
+Ferrite	hex16	linsolve	17.740659108000013
+Ferrite	hex16	gc	0.016222973
+Ferrite	hex16	bytes	553506160
 Ferrite	hex16	its	300
 Ferrite	hex16	cg	27002
 Ferrite	hex16	normU	4.189211102538187
-Gridap	hex16	total	98.579831415
-Gridap	hex16	load	1.437075983
-Gridap	hex16	wall	96.958083773
-Gridap	hex16	compile	18.692905644
-Gridap	hex16	residual	6.684386811000005
-Gridap	hex16	stiffness	55.33195203999997
-Gridap	hex16	linsolve	16.209996986
-Gridap	hex16	gc	1.411885882
-Gridap	hex16	bytes	7656061064
+Gridap	hex16	load	1.442061206
+Gridap	hex16	compile	18.955320147
+Gridap	hex16	run	77.994767241
+Gridap	hex16	run_compile	0.0
+Gridap	hex16	residual	6.672114936
+Gridap	hex16	stiffness	55.29368990799995
+Gridap	hex16	linsolve	15.997788805999996
+Gridap	hex16	gc	0.038433121
+Gridap	hex16	bytes	955880920
 Gridap	hex16	its	300
 Gridap	hex16	cg	26998
 Gridap	hex16	normU	4.189211102538187
-FinEtools	hex16	total	31.013032339
-FinEtools	hex16	load	0.595087942
-FinEtools	hex16	wall	30.182493643
-FinEtools	hex16	compile	3.611151634
-FinEtools	hex16	residual	1.211511956999999
-FinEtools	hex16	stiffness	9.216673757999999
-FinEtools	hex16	linsolve	16.13132501799999
-FinEtools	hex16	gc	2.009231584
-FinEtools	hex16	bytes	22535510160
+FinEtools	hex16	load	0.603832653
+FinEtools	hex16	compile	3.649425713
+FinEtools	hex16	run	28.108872321
+FinEtools	hex16	run_compile	0.0
+FinEtools	hex16	residual	1.2635385180000007
+FinEtools	hex16	stiffness	9.457361129
+FinEtools	hex16	linsolve	17.376008713999987
+FinEtools	hex16	gc	1.846313472
+FinEtools	hex16	bytes	21513141272
 FinEtools	hex16	its	300
 FinEtools	hex16	cg	27003
 FinEtools	hex16	normU	4.189211102538187
-LowLevelFEM	hex16	total	47.638120458
-LowLevelFEM	hex16	load	0.820000939
-LowLevelFEM	hex16	wall	46.623272108
-LowLevelFEM	hex16	compile	2.776288486
-LowLevelFEM	hex16	residual	24.96215048800003
-LowLevelFEM	hex16	stiffness	2.2873751700000002
-LowLevelFEM	hex16	linsolve	16.58130728
-LowLevelFEM	hex16	gc	3.877761319
-LowLevelFEM	hex16	bytes	32212944872
+LowLevelFEM	hex16	load	0.822425198
+LowLevelFEM	hex16	compile	2.750544223
+LowLevelFEM	hex16	run	43.604971396
+LowLevelFEM	hex16	run_compile	0.0
+LowLevelFEM	hex16	residual	24.48892588499999
+LowLevelFEM	hex16	stiffness	2.5968165210000005
+LowLevelFEM	hex16	linsolve	16.503177980000004
+LowLevelFEM	hex16	gc	3.424255237
+LowLevelFEM	hex16	bytes	31448159424
 LowLevelFEM	hex16	its	300
 LowLevelFEM	hex16	cg	26999
 LowLevelFEM	hex16	normU	4.189211102538187
-FEC default	hex24	total	124.37734192
-FEC default	hex24	load	1.504158264
-FEC default	hex24	wall	122.618487449
-FEC default	hex24	compile	6.021850727
-FEC default	hex24	residual	7.4797317320000065
-FEC default	hex24	stiffness	27.14232542399999
-FEC default	hex24	linsolve	81.74152780599998
-FEC default	hex24	gc	0.54596665
-FEC default	hex24	bytes	3402624080
-FEC default	hex24	its	300
-FEC default	hex24	cg	40218
-FEC default	hex24	normU	7.436015234118804
-FEC in-place	hex24	total	115.973117889
-FEC in-place	hex24	load	1.503719729
-FEC in-place	hex24	wall	114.215103982
-FEC in-place	hex24	compile	5.155201511
-FEC in-place	hex24	residual	3.409123681000002
-FEC in-place	hex24	stiffness	23.672426272000003
-FEC in-place	hex24	linsolve	81.74689809600002
-FEC in-place	hex24	gc	0.475041581
-FEC in-place	hex24	bytes	3179043480
+FEC in-place	hex24	load	1.551514667
+FEC in-place	hex24	compile	5.655825502
+FEC in-place	hex24	run	109.373960809
+FEC in-place	hex24	run_compile	0.0
+FEC in-place	hex24	residual	3.4000626860000005
+FEC in-place	hex24	stiffness	23.824259734999995
+FEC in-place	hex24	linsolve	81.97956068600001
+FEC in-place	hex24	gc	0.161689184
+FEC in-place	hex24	bytes	1738082296
 FEC in-place	hex24	its	300
 FEC in-place	hex24	cg	40216
 FEC in-place	hex24	normU	7.436015234118804
-Ferrite	hex24	total	141.967998099
-Ferrite	hex24	load	0.420770952
-Ferrite	hex24	wall	141.330619114
-Ferrite	hex24	compile	6.502388126
-Ferrite	hex24	residual	5.147633001000001
-Ferrite	hex24	stiffness	40.17582978099998
-Ferrite	hex24	linsolve	89.05395210300003
-Ferrite	hex24	gc	0.487986892
-Ferrite	hex24	bytes	3141954848
+FEC default	hex24	load	1.552528443
+FEC default	hex24	compile	6.554841428
+FEC default	hex24	run	116.374296288
+FEC default	hex24	run_compile	0.0
+FEC default	hex24	residual	7.452125537999998
+FEC default	hex24	stiffness	27.242408317000017
+FEC default	hex24	linsolve	81.572395667
+FEC default	hex24	gc	0.162035837
+FEC default	hex24	bytes	1738082296
+FEC default	hex24	its	300
+FEC default	hex24	cg	40218
+FEC default	hex24	normU	7.436015234118804
+Ferrite	hex24	load	0.429338564
+Ferrite	hex24	compile	6.469541153
+Ferrite	hex24	run	134.547369611
+Ferrite	hex24	run_compile	0.0
+Ferrite	hex24	residual	5.107165721000002
+Ferrite	hex24	stiffness	39.95826505200003
+Ferrite	hex24	linsolve	89.11955922800009
+Ferrite	hex24	gc	0.083381556
+Ferrite	hex24	bytes	1471778352
 Ferrite	hex24	its	300
 Ferrite	hex24	cg	40221
 Ferrite	hex24	normU	7.436015234118798
-Gridap	hex24	total	325.239618106
-Gridap	hex24	load	1.44037491
-Gridap	hex24	wall	323.614495506
-Gridap	hex24	compile	18.712707678
-Gridap	hex24	residual	22.49757789
-Gridap	hex24	stiffness	198.766471811
-Gridap	hex24	linsolve	83.52933111400002
-Gridap	hex24	gc	1.546380318
-Gridap	hex24	bytes	8798629616
+Gridap	hex24	load	1.438959561
+Gridap	hex24	compile	18.892653163
+Gridap	hex24	run	357.584147936
+Gridap	hex24	run_compile	0.0
+Gridap	hex24	residual	17.898582128999987
+Gridap	hex24	stiffness	257.52997548400003
+Gridap	hex24	linsolve	82.06179234700001
+Gridap	hex24	gc	0.242580318
+Gridap	hex24	bytes	2098274328
 Gridap	hex24	its	300
 Gridap	hex24	cg	40219
 Gridap	hex24	normU	7.436015234118798
-FinEtools	hex24	total	122.357672018
-FinEtools	hex24	load	0.593187172
-FinEtools	hex24	wall	121.529203631
-FinEtools	hex24	compile	3.647177733
-FinEtools	hex24	residual	4.000090988000002
-FinEtools	hex24	stiffness	31.44898535899999
-FinEtools	hex24	linsolve	82.401625886
-FinEtools	hex24	gc	5.393053438
-FinEtools	hex24	bytes	73692024080
+FinEtools	hex24	load	0.603248444
+FinEtools	hex24	compile	3.656841772
+FinEtools	hex24	run	122.169873658
+FinEtools	hex24	run_compile	0.0
+FinEtools	hex24	residual	3.998110337000002
+FinEtools	hex24	stiffness	34.314109486
+FinEtools	hex24	linsolve	83.82737825200012
+FinEtools	hex24	gc	5.217310349
+FinEtools	hex24	bytes	72669739464
 FinEtools	hex24	its	300
 FinEtools	hex24	cg	40218
 FinEtools	hex24	normU	7.436015234118798
-LowLevelFEM	hex24	total	182.555268025
-LowLevelFEM	hex24	load	0.823628152
-LowLevelFEM	hex24	wall	181.536739101
-LowLevelFEM	hex24	compile	2.7193981
-LowLevelFEM	hex24	residual	85.06024957300004
-LowLevelFEM	hex24	stiffness	10.197959602999992
-LowLevelFEM	hex24	linsolve	83.51431678399997
-LowLevelFEM	hex24	gc	12.900824518
-LowLevelFEM	hex24	bytes	106825231040
+LowLevelFEM	hex24	load	0.821559095
+LowLevelFEM	hex24	compile	2.747958225
+LowLevelFEM	hex24	run	178.044698215
+LowLevelFEM	hex24	run_compile	0.0
+LowLevelFEM	hex24	residual	86.11001380199998
+LowLevelFEM	hex24	stiffness	8.765812391999999
+LowLevelFEM	hex24	linsolve	83.124810874
+LowLevelFEM	hex24	gc	12.703693562
+LowLevelFEM	hex24	bytes	106060431264
 LowLevelFEM	hex24	its	300
 LowLevelFEM	hex24	cg	40216
 LowLevelFEM	hex24	normU	7.436015234118798

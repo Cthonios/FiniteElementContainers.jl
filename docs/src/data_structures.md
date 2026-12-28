@@ -71,8 +71,9 @@ access each one.
 4. Call the kernel at each quadrature point and add up the results.
 5. Add the element vector to the global vector.
 
-In step 5, elements that share a node write to the same entry. With several threads or on a GPU these additions are atomic. Matrix entries
-do not need this, because every element has its own place in the storage. See [Sparse matrices](@ref).
+In step 5, elements that share a node write to the same entry. By default the elements are colored so that those of one color share no
+dofs, and the loop runs over one color at a time. With `coloring = NoColoring` the loop is over all elements and the additions are atomic,
+see [Coloring](@ref). Matrix entries need neither, because every element has its own place in the storage. See [Sparse matrices](@ref).
 
 ## Looking inside
 

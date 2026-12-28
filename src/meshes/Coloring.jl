@@ -1,29 +1,43 @@
-struct NodalBlockColoring{IT <: Integer, IV <: AbstractVector{IT}}
+"""
+$(TYPEDEF)
+How the assemblers keep elements that share a dof from adding to it at the same time.
+They run one kernel per block for each `c in 1:num_colors(coloring)`, on the elements
+`get_elements_by_color(coloring, block, c)`.
+"""
+abstract type AbstractColoring end
+
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+All elements have the same color and add to shared dofs atomically. The order of the
+additions varies, so results can differ by round-off from run to run.
+"""
+struct NoColoring <: AbstractColoring
+  num_elements::Vector{Int}
+end
+
+NoColoring(conns::Connectivity) = NoColoring([num_elements(conns, b) for b in 1:num_blocks(conns)])
+
+get_elements_by_color(coloring::NoColoring, block::Integer, ::Integer) = 1:coloring.num_elements[block]
+num_colors(::NoColoring) = 1
+
+struct BlockColoring{IT <: Integer, IV <: AbstractVector{IT}}
   colors::IV
   color_offsets::Vector{IT}
   color_elems::IV
 end
 
-num_colors(bc::NodalBlockColoring) = length(bc.color_offsets) - 1
+num_colors(bc::BlockColoring) = length(bc.color_offsets) - 1
 
 # currently not GPU safe
-function get_elements_by_color(bc::NodalBlockColoring, c::Integer)
+function get_elements_by_color(bc::BlockColoring, c::Integer)
   @boundscheck 1 <= c <= num_colors(bc) || throw(BoundsError(bc, c))
   return @view bc.color_elems[bc.color_offsets[c]:bc.color_offsets[c + 1] - 1]
 end
 
-# stuff for main struct setup below.
-# current design is as follows
-# NodalColoring is created off the mesh and the FunctionSpace will
-# store a Vector of NodalBlockColoring ordered in a way consistent with
-# other block ordered containers
-
-# needs to run off of mesh connectivity, not FunctionSpace connectivity
-# """
 # Turn a per-element color vector into the CSR layout (counting sort, stable so
 # elements stay in increasing id order within a color, which helps memory
 # locality).
-# """
 function _build_block_coloring(colors::Vector{IT}, ncolors::Int) where IT
   counts = zeros(IT, ncolors)
   for c in colors
@@ -44,31 +58,31 @@ function _build_block_coloring(colors::Vector{IT}, ncolors::Int) where IT
     next[c] += one(IT)
   end
 
-  return NodalBlockColoring{IT, Vector{IT}}(colors, offsets, elems)
+  return BlockColoring{IT, Vector{IT}}(colors, offsets, elems)
 end
 
-function _color_block!(node_masks::Vector{UInt64}, conn::AbstractMatrix{IT}) where IT
-  nodes_per_elem, n_elems = size(conn)
+function _color_block!(dof_masks::Vector{M}, conn::AbstractMatrix{IT}) where {M <: Unsigned, IT}
+  dofs_per_elem, n_elems = size(conn)
   colors = Vector{IT}(undef, n_elems)
   max_color = 0
 
   for e in 1:n_elems
-    used = UInt64(0)
-    @inbounds for i in 1:nodes_per_elem
-      used |= node_masks[conn[i, e]]
+    used = zero(M)
+    @inbounds for i in 1:dofs_per_elem
+      used |= dof_masks[conn[i, e]]
     end
 
     # lowest unset bit; ~used has a 1 where a color is free
     free = ~used
     if free == 0
-      error("Mesh coloring needs more than colors that available. " *
-            "Increase mask width in NodalColoring.jl (e.g. use a tuple of UInt64 words).")
+      error("Coloring needs more than $(8 * sizeof(M)) colors, i.e. too many elements " *
+            "share a dof. Use `coloring = NoColoring` for the function space.")
     end
     c = trailing_zeros(free) + 1
-    bit = UInt64(1) << (c - 1)
+    bit = one(M) << (c - 1)
 
-    @inbounds for i in 1:nodes_per_elem
-      node_masks[conn[i, e]] |= bit
+    @inbounds for i in 1:dofs_per_elem
+      dof_masks[conn[i, e]] |= bit
     end
 
     colors[e] = c
@@ -78,42 +92,42 @@ function _color_block!(node_masks::Vector{UInt64}, conn::AbstractMatrix{IT}) whe
   return colors, max_color
 end
 
-struct NodalColoring{IT <: Integer, IV <: AbstractVector{IT}}
-  blocks::Vector{NodalBlockColoring{IT, IV}}
+"""
+$(TYPEDEF)
+$(TYPEDFIELDS)
+Greedy coloring in which elements of the same color share no dofs. The number of colors
+is at least the largest number of elements that share a dof, so spaces with dofs on
+facets need far fewer than those with dofs on nodes.
+"""
+struct DofColoring{IT <: Integer, IV <: AbstractVector{IT}} <: AbstractColoring
+  blocks::Vector{BlockColoring{IT, IV}}
   num_colors::Int
   shared::Bool
 end
 
-function NodalColoring(
-    mesh::AbstractMesh;
-    share_across_blocks::Bool = true
-)
-  IT = eltype(mesh.node_id_map)
-  block_names = mesh.element_block_names
+"""
+$(TYPEDSIGNATURES)
+`conns` are the dofs of each element. Without `share_across_blocks` elements of
+different blocks can have the same color and share dofs.
+"""
+function DofColoring(conns::Connectivity{IT}; share_across_blocks::Bool = true) where IT
+  dof_masks = zeros(UInt128, maximum(conns.data; init = zero(IT)))
 
-  # number of nodes = largest node index referenced by any connectivity
-  n_nodes = 0
-  for name in block_names
-    n_nodes = max(n_nodes, Int(maximum(mesh.element_conns[name]; init = 0)))
-  end
-
-  node_masks = zeros(UInt64, n_nodes)
-
-  blocks = NodalBlockColoring{IT, Vector{IT}}[]
+  blocks = BlockColoring{IT, Vector{IT}}[]
   total_colors = 0
 
-  for name in block_names
+  for b in 1:num_blocks(conns)
     if !share_across_blocks
-      fill!(node_masks, UInt64(0))
+      fill!(dof_masks, zero(UInt128))
     end
-    colors, nc = _color_block!(node_masks, mesh.element_conns[name])
+    colors, nc = _color_block!(dof_masks, connectivity(conns, b))
     push!(blocks, _build_block_coloring(colors, nc))
     total_colors = max(total_colors, nc)
   end
 
   # Pad offsets so every block has the same number of colors; this lets
   # callers loop `for c in 1:num_colors(mc)` over every block without checks.
-  for n in axes(block_names, 1)
+  for n in eachindex(blocks)
     bc = blocks[n]
     nc = num_colors(bc)
     if nc < total_colors
@@ -121,17 +135,17 @@ function NodalColoring(
         bc.color_offsets,
         fill(bc.color_offsets[end], total_colors - nc)
       )
-      blocks[n] = NodalBlockColoring{IT, Vector{IT}}(bc.colors, offsets, bc.color_elems)
+      blocks[n] = BlockColoring{IT, Vector{IT}}(bc.colors, offsets, bc.color_elems)
     end
   end
 
-  return NodalColoring{IT, Vector{IT}}(
+  return DofColoring{IT, Vector{IT}}(
     blocks, total_colors, share_across_blocks
   )
 end
 
 # currently not GPU safe
-function color_sizes(mc::NodalColoring)
+function color_sizes(mc::DofColoring)
   sizes = zeros(Int, mc.num_colors)
   for bc in values(mc.blocks)
     for c in 1:num_colors(bc)
@@ -141,47 +155,32 @@ function color_sizes(mc::NodalColoring)
   return sizes
 end
 
-function get_element_block_colors(coloring::NodalColoring, block::Integer)
+function get_element_block_colors(coloring::DofColoring, block::Integer)
     return coloring.blocks[block].colors
 end
 
-function get_elements_by_color(coloring::NodalColoring, block::Integer, c::Integer)
+function get_elements_by_color(coloring::DofColoring, block::Integer, c::Integer)
     return get_elements_by_color(coloring.blocks[block], c)
 end
 
-function num_colors(coloring::NodalColoring)
+function num_colors(coloring::DofColoring)
   return coloring.num_colors
 end
 
-function validate_coloring(mesh::AbstractMesh, mc::NodalColoring; verbose::Bool = false)
-  n_nodes = 0
-  for name in mesh.element_block_names
-    n_nodes = max(n_nodes, Int(maximum(mesh.element_conns[name]; init = 0)))
-  end
-
-  # touched[n] = true if node n has been used by an element of the color
-  # currently being checked
-  touched = falses(n_nodes)
-
-  for c in 1:mc.num_colors
-    fill!(touched, false)
-    for (b, name) in enumerate(mesh.element_block_names)
-      if !mc.shared
-        fill!(touched, false)
+function validate_coloring(conns::Connectivity, mc::DofColoring; verbose::Bool = false)
+  # last color, and block unless colors are shared, that used each dof
+  last_used = fill((0, 0), maximum(conns.data; init = 0))
+  for c in 1:num_colors(mc), b in 1:num_blocks(conns)
+    conn = connectivity(conns, b)
+    id = (c, mc.shared ? 0 : b)
+    for e in get_elements_by_color(mc, b, c), i in axes(conn, 1)
+      n = conn[i, e]
+      if last_used[n] == id
+        verbose && @warn "Coloring conflict" color=c block=b element=e dof=n
+        return false
       end
-      conn = mesh.element_conns[name]
-      for e in get_elements_by_color(mc.blocks[b], c)
-        for i in axes(conn, 1)
-          n = conn[i, e]
-          if touched[n]
-            verbose && @warn "Coloring conflict" color=c block=name element=e node=n
-            return false
-          end
-          touched[n] = true
-        end
-      end
+      last_used[n] = id
     end
   end
-
   return true
 end

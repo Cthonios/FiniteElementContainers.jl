@@ -4,7 +4,8 @@ $(TYPEDFIELDS)
 Element level vector over a global vector, such as a residual or a matrix
 action, handed to the in-place kernels. ```R_el[i]``` is the global entry of
 element local dof ```i = NF * (n - 1) + d```, i.e. field ```d``` of node ```n```,
-so no element vector is stored.
+so no element vector is stored. Entries can be read, but only ```+=``` and ```-=```
+of whole contributions, as below, work for spaces with [`NoColoring`](@ref).
 
 A quadrature point contribution ```R_q``` is added into the global vector
 with ```R_el += R_q``` (or ```R_el -= R_q```), either an ```SVector``` in the
@@ -71,13 +72,18 @@ end
   return R_el
 end
 
+@inline function _add_entry!(R_el::ElementVector, i::Int, v)
+  @boundscheck checkbounds(R_el, i)
+  return _add_entry!(R_el.storage, R_el.dofs[i], _sign_entry(R_el.signs, i, v))
+end
+
 # R_el += R_q and R_el -= R_q accumulate into the global vector and return
 # R_el itself, so the rebinding of R_el is a no-op.
 @inline function Base.:+(
   R_el::ElementVector{T1, S, NDOF}, R_q::SVector{NDOF, T2}
 ) where {T1, S, NDOF, T2}
   for i in 1:NDOF
-    @inbounds R_el[i] += R_q[i]
+    @inbounds _add_entry!(R_el, i, R_q[i])
   end
   return R_el
 end
@@ -86,7 +92,7 @@ end
   R_el::ElementVector{T1, S, NDOF}, R_q::SVector{NDOF, T2}
 ) where {T1, S, NDOF, T2}
   for i in 1:NDOF
-    @inbounds R_el[i] -= R_q[i]
+    @inbounds _add_entry!(R_el, i, -R_q[i])
   end
   return R_el
 end
@@ -96,7 +102,7 @@ end
 ) where {T1, S, NDOF, M, N, T2}
   M * N == NDOF || throw(DimensionMismatch())
   for i in 1:NDOF
-    @inbounds R_el[i] += R_q[i]
+    @inbounds _add_entry!(R_el, i, R_q[i])
   end
   return R_el
 end
@@ -106,7 +112,7 @@ end
 ) where {T1, S, NDOF, M, N, T2}
   M * N == NDOF || throw(DimensionMismatch())
   for i in 1:NDOF
-    @inbounds R_el[i] -= R_q[i]
+    @inbounds _add_entry!(R_el, i, -R_q[i])
   end
   return R_el
 end
@@ -263,7 +269,7 @@ end
         val += _flux(σ, i, J) * @inbounds ∇N_X[a, J]
       end
       k = NF * (a - 1) + s + i
-      @inbounds R_el[k] = op(R_el[k], val)
+      @inbounds _add_entry!(R_el, k, op(val))
     end
   end
   return nothing
@@ -341,7 +347,7 @@ end
   for a in 1:NN
     for i in 1:length(f)
       k = NF * (a - 1) + dof_offset + i
-      @inbounds R_el[k] = op(R_el[k], N[a] * f[i])
+      @inbounds _add_entry!(R_el, k, op(N[a] * f[i]))
     end
   end
   return nothing
@@ -623,7 +629,7 @@ end
         end
       end
       row = NF * (a - 1) + c.row_offset + i
-      @inbounds R_el[row] = op(R_el[row], val)
+      @inbounds _add_entry!(R_el, row, op(val))
     end
   end
   return nothing
@@ -674,7 +680,7 @@ end
     end
     for a in 1:NN
       k = NF * (a - 1) + row_offset + i
-      @inbounds R_el[k] = op(R_el[k], N[a] * ρ * v_q)
+      @inbounds _add_entry!(R_el, k, op(N[a] * ρ * v_q))
     end
   end
   return nothing

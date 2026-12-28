@@ -1,21 +1,17 @@
-function fec_atomic_add!(
-    field::AbstractField{T, N, D},
-    index::Int, val::T
-) where {T <: Number, N, D <: AbstractArray{T, 1}}
-    Atomix.@atomic field.data[index] += val
+@inline fec_atomic_add!(field::AbstractField, index::Int, val) = _atomic_add!(get_data(field), index, val)
+
+@inline function _atomic_add!(data::AbstractVector{T}, index::Int, val::T) where T <: Number
+    Atomix.@atomic data[index] += val
     return nothing
 end
 
 # TODO find a way to further dispatch on thread number
 # so we don't suffer this runtime overhead on CPU backends
-function fec_atomic_add!(
-    field::AbstractField{T, N, D},
-    index::Int, val::T
-) where {T <: Number, N, D <: Array{T, 1}}
+@inline function _atomic_add!(data::Vector{T}, index::Int, val::T) where T <: Number
     if Threads.nthreads() > 1
-        Atomix.@atomic field.data[index] += val
+        Atomix.@atomic data[index] += val
     else
-        field.data[index] += val
+        data[index] += val
     end
     return nothing
 end
@@ -255,17 +251,17 @@ function foreach_block(f::F, color::Integer, fspace::FunctionSpace{true}) where 
 end
 
 """
-takes in element colors and block id
+takes in the ids of the elements, e.g. of one color, and block id
 """
 function foreach_element(
-    f, colors, block_id,
-    backend = KA.get_backend(colors);
+    f, elem_ids, block_id,
+    backend = KA.get_backend(elem_ids);
     max_tasks = Threads.nthreads(),
     min_elems = 1,
     # GPU settings
     block_size = 256
 )
-    _fec_forindices(backend, f, colors, block_size, max_tasks, min_elems)
+    _fec_forindices(backend, f, elem_ids, block_size, max_tasks, min_elems)
 end
 
 """

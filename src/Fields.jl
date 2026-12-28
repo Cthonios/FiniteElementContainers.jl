@@ -491,6 +491,32 @@ function Base.setindex!(field::L2FieldView{T}, v::T, n::Int) where T
 end
 num_fields(::L2FieldView{T, D, NF}) where {T, D, NF} = NF
 
+"""
+$(TYPEDEF)
+The values of a field that several elements can add to at the same time.
+Only `_add_entry!` can change them.
+"""
+struct AtomicVector{T, D <: AbstractVector{T}} <: AbstractVector{T}
+    data::D
+end
+
+Base.size(x::AtomicVector) = size(x.data)
+Base.getindex(x::AtomicVector, i::Int) = x.data[i]
+Base.setindex!(::AtomicVector, v, ::Int) = error("Only += and -= are supported without a coloring")
+KA.get_backend(x::AtomicVector) = KA.get_backend(x.data)
+
+@inline _add_entry!(x::AbstractVector, i::Int, v) = (x[i] += v; nothing)
+@inline _add_entry!(x::AtomicVector{T}, i::Int, v) where T = _atomic_add!(x.data, i, convert(T, v))
+
+# elements share no dofs of L2 fields and no entries of sparse vectors
+@inline _atomic_field(field) = field
+for F in (:H1Field, :HcurlField, :HdivField)
+    @eval @inline function _atomic_field(field::$F{T, D, NF}) where {T, D, NF}
+        data = AtomicVector(get_data(field))
+        return $F{T, typeof(data), NF}(data)
+    end
+end
+
 # kernels get L2 fields as views, of block b for the element loops
 @inline _kernel_field(field) = field
 @inline _kernel_field(field::L2Field) = L2FieldView(field)

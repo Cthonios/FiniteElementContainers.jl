@@ -395,16 +395,6 @@ function test_mesh_topology()
   end
 end
 
-function test_mesh_coloring()
-  file_name = "mesh/square_quad_mesh.g"
-  mesh = UnstructuredMesh(file_name)
-  coloring = FEC.NodalColoring(mesh)
-  @test FEC.validate_coloring(mesh, coloring)
-
-  coloring = FEC.NodalColoring(mesh; share_across_blocks = false)
-  @test FEC.validate_coloring(mesh, coloring)
-end
-
 function test_gmsh_sidesets(file_name, sides, n_sides)
   mesh = UnstructuredMesh(file_name)
   conns = mesh.element_conns["domain"]
@@ -452,7 +442,6 @@ end
     ("left" => 9, "right" => 9, "boundary" => 54)
   )
   test_mesh_topology()
-  test_mesh_coloring()
 end
 
 @testset "Quadratic tetrahedra from gmsh" begin

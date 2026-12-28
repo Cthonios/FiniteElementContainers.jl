@@ -10,10 +10,11 @@ of 100 load steps, and the residual and stiffness assembly on their own.
 
 In short:
 
-- On the largest mesh run for 100 steps, the in-place kernels of this package were the fastest, about 5% ahead of FinEtools. On the smallest mesh FinEtools
-  and LowLevelFEM were faster, because they load and compile sooner. On the mesh in between, FinEtools was ahead by about 1%.
+- Once compiled, the in-place kernels of this package ran 100 steps the fastest on all three meshes: 16% less time than FinEtools on the smallest and 9% less
+  on the largest. The default kernels are about level with FinEtools.
+- This package takes 7 to 8 seconds to load and compile, against about 4 for FinEtools and LowLevelFEM. In a short run that matters more than the run time.
 - Assembly in this package allocates nothing, but the package **holds the most memory of all**: 7 times as much as Ferrite.
-- For the four fastest entries, the linear solver takes over 60% of the time on that largest mesh, and it is the same for all of them.
+- For the four fastest entries, the linear solver takes 66% to 75% of the time on the largest of these meshes, and it is the same for all of them.
 
 ## The problem
 
@@ -35,56 +36,72 @@ the norms of the final displacements agree to 15 digits, so they solve the same 
 
 "Default" and "in-place" are the two ways to write kernels in this package. [Tutorial 6](tutorials/6_in_place_kernels.md) explains the difference.
 
-The timings ran on one core of an AMD Ryzen 9 9950X with Julia 1.13.5 in December 2026, using FiniteElementContainers 0.17.1, Ferrite 1.7.0, FinEtools 8.2.13,
-Gridap 0.20.12 and LowLevelFEM 1.21.1.
+The timings ran on one core of an AMD Ryzen 9 9950X with Julia 1.13.5 in December 2026, using Ferrite 1.7.0, FinEtools 8.2.13,
+Gridap 0.20.12 and LowLevelFEM 1.21.1. The complete runs used FiniteElementContainers 0.20.0, and the tables of assembly times and memory held 0.17.1.
 
 ## Complete runs of 100 steps
 
 ### Run time
 
-Each run is a new Julia process. The total includes loading packages, compiling, reading the mesh, setup and all 100 steps. It leaves out
-starting Julia and installing or precompiling packages. Each case ran twice, and the table shows both times in seconds:
+Each run is a new Julia process that first takes two steps on the 8³ mesh, which loads and compiles everything. Then the 100 steps are timed, including reading the
+mesh and setup. Nothing was compiled during any of these timings. Each case ran twice, and the table shows both times in seconds:
 
 | | 8³ | 16³ | 24³ |
 |:--|--:|--:|--:|
-| This package, in-place | 8.3 / 8.3 | 31.4 / 31.4 | 116 / 116 |
-| This package, default | 9.4 / 9.4 | 34.6 / 34.2 | 124 / 124 |
-| FinEtools | 5.9 / 5.9 | 31.2 / 31.0 | 122 / 122 |
-| Ferrite | 9.5 / 9.5 | 38.7 / 38.9 | 142 / 142 |
-| LowLevelFEM | 7.1 / 7.0 | 47.6 / 47.6 | 182 / 183 |
-| Gridap | 28.8 / 29.3 | 98.8 / 98.6 | 280 / 325 |
+| This package, in-place | 1.22 / 1.23 | 24.3 / 24.4 | 110 / 109 |
+| This package, default | 1.49 / 1.50 | 26.2 / 27.0 | 118 / 116 |
+| FinEtools | 1.49 / 1.45 | 26.6 / 28.1 | 118 / 122 |
+| Ferrite | 2.39 / 2.35 | 31.3 / 31.0 | 136 / 135 |
+| LowLevelFEM | 3.30 / 3.30 | 43.5 / 43.6 | 178 / 178 |
+| Gridap | 8.86 / 8.24 | 81.5 / 78.0 | 287 / 358 |
 
-The 32³ mesh was not run for 100 steps. Gridap's two runs on the 24³ mesh differ by 16%, for a reason we did not find. All other pairs agree to within 2%.
+The 32³ mesh was not run for 100 steps. Gridap's two runs on the 24³ mesh differ by about 20%, for a reason we did not find. The other pairs agree to within 8%, so smaller
+differences between packages mean little.
 
-![Stacked bars of the run time on the 24³ mesh, split into linear solver, assembly, loading and compiling, and other](assets/performance_total.png)
+![Stacked bars of the run time on the 8³, 16³ and 24³ meshes, split into linear solver, stiffness and residual, and of the startup time, split into loading and compiling](assets/performance_total.png)
 
-This is the same time in seconds on the 24³ mesh, as the mean of the two runs. Each run assembles 400 residuals and 300 stiffness matrices:
+The bars show the mean of the two runs. This is the 24³ mesh in seconds. Each run assembles 400 residuals and 300 stiffness matrices:
 
-| | Load and compile | Residual | Stiffness | Linear solver | Other |
-|:--|--:|--:|--:|--:|--:|
-| This package, in-place | 6.7 | 3.4 | 23.7 | 81.7 | 0.5 |
-| This package, default | 7.5 | 7.6 | 27.2 | 81.6 | 0.5 |
-| FinEtools | 4.2 | 4.0 | 31.3 | 82.3 | 0.3 |
-| Ferrite | 6.9 | 5.2 | 40.3 | 89.2 | 0.7 |
-| LowLevelFEM | 3.5 | with stiffness | 95.3 | 83.3 | 0.2 |
-| Gridap | 20.1 | 19.9 | 179.2 | 83.2 | 0.3 |
+| | Residual | Stiffness | Linear solver | Other |
+|:--|--:|--:|--:|--:|
+| This package, in-place | 3.4 | 24.0 | 81.9 | 0.2 |
+| This package, default | 7.5 | 27.2 | 82.4 | 0.1 |
+| FinEtools | 4.0 | 33.0 | 83.1 | 0.0 |
+| Ferrite | 5.1 | 40.0 | 89.8 | 0.4 |
+| LowLevelFEM | with stiffness | 95.0 | 82.9 | 0.0 |
+| Gridap | 19.4 | 221.1 | 81.9 | 0.1 |
 
-LowLevelFEM computes the residual and stiffness together, so they can't be separated. "Other" includes setup and applying the boundary conditions of each step.
+LowLevelFEM computes the residual and stiffness together, so they can't be separated. "Other" includes reading the mesh, setup and applying the boundary conditions of each step.
+It is part of the totals in the figure, but too small to draw.
 A better preconditioner would shorten all of these runs, and would make the differences between the packages matter more.
+
+### Startup
+
+You pay for this once per Julia session, whatever the size of the mesh. It leaves out starting Julia and installing or precompiling packages. These are means over
+all runs, in seconds:
+
+| | Load | Compile | Total |
+|:--|--:|--:|--:|
+| This package, in-place | 1.6 | 5.7 | 7.2 |
+| This package, default | 1.6 | 6.5 | 8.1 |
+| FinEtools | 0.6 | 3.7 | 4.3 |
+| Ferrite | 0.4 | 6.5 | 6.9 |
+| LowLevelFEM | 0.8 | 2.8 | 3.6 |
+| Gridap | 1.4 | 18.9 | 20.4 |
 
 ### Memory allocated
 
-This is everything allocated during the run, including by the compiler and the linear solver. Most of it is freed again along the way, so it measures
+This is everything allocated during the 100 steps, including by the linear solver. Most of it is freed again along the way, so it measures
 work for the garbage collector and not the memory you need.
 
 | | 8³ | 16³ | 24³ | GC time at 24³ |
 |:--|--:|--:|--:|--:|
-| This package, in-place | 1.4 GiB | 1.8 GiB | 3.0 GiB | 0.5 s |
-| This package, default | 1.6 GiB | 2.0 GiB | 3.2 GiB | 0.5 s |
-| FinEtools | 3.5 GiB | 21.0 GiB | 68.6 GiB | 5.4 s |
-| Ferrite | 1.6 GiB | 2.1 GiB | 2.9 GiB | 0.5 s |
-| LowLevelFEM | 4.4 GiB | 30.0 GiB | 99.5 GiB | 12.9 s |
-| Gridap | 6.8 GiB | 7.1 GiB | 8.2 GiB | 1.5 s |
+| This package, in-place | 0.07 GiB | 0.45 GiB | 1.62 GiB | 0.2 s |
+| This package, default | 0.07 GiB | 0.45 GiB | 1.62 GiB | 0.2 s |
+| FinEtools | 2.52 GiB | 20.0 GiB | 67.7 GiB | 5.2 s |
+| Ferrite | 0.07 GiB | 0.52 GiB | 1.37 GiB | 0.1 s |
+| LowLevelFEM | 3.65 GiB | 29.3 GiB | 98.8 GiB | 12.7 s |
+| Gridap | 0.54 GiB | 0.89 GiB | 1.95 GiB | 0.2 s |
 
 ## Residual assembly
 
@@ -160,13 +177,13 @@ them into a sparse matrix. If memory is your limit, Ferrite is the better choice
 
 - It is one problem. Other elements, materials or dimensions can change the order. In 2D, for example, small static kernels can be faster than in-place ones.
 - Only one CPU thread was used. Threads and GPUs were not compared.
-- Small meshes mostly measure loading and compiling. In a longer session you pay for that only once.
+- The run times leave out loading and compiling, which can take longer than a small problem itself. See [Startup](@ref).
 
 **What applies to one package**
 
 - **This package:** its maintainers know how to make it fast, and they improved its assembly while developing this benchmark. No other package had that advantage.
 - **Ferrite:** it keeps the constrained unknowns in the matrix, which is its usual approach. The others solve only for the free unknowns. This makes its linear solver
-  about 8% slower here. The element routines follow the style of its tutorials and are not specially optimized.
+  about 9% slower here. The element routines follow the style of its tutorials and are not specially optimized.
 - **FinEtools:** its package for nonlinear solids did not work with Julia 1.13 when we tried it, so the element loop was written for this benchmark on top of the FinEtools core. It
   builds a new sparse matrix in every call, and we did not try to make it reuse storage.
 - **LowLevelFEM:** it derives the stiffness by automatic differentiation, while all the others were given a tangent derived by hand. You write less code,
@@ -182,8 +199,9 @@ From that directory:
 ```bash
 julia setup.jl                    # installs the packages and creates the meshes
 ./run.sh asm 16 asm.tsv           # one residual and one stiffness, on the 16³ mesh
-./run.sh time 16 time.tsv         # complete runs of 100 steps
+./run.sh time 16 time.tsv         # startup, and complete runs of 100 steps
 ./run.sh mem 16 mem.tsv           # memory held
+julia --project=envs/plot plot.jl # the figure, from results/time.tsv
 ```
 
 `run.sh` needs Linux, because it pins each run to one core with `taskset`. Keep the machine idle while it runs.

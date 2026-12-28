@@ -55,7 +55,7 @@ function assemble_lumped_mass!(
         gpu_block_size = ASSEMBLE_LUMPED_MASS_GPU_BLOCK_SIZE
       )
     end
-    KA.synchronize(backend)
+    _synchronize_color(fspace, backend)
   end
   return nothing
 end
