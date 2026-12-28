@@ -88,7 +88,10 @@ export extract_stiffness
 export modify_field_gradients
 
 # FunctionSpaces
+export AbstractColoring
+export DofColoring
 export FunctionSpace
+export NoColoring
 
 export num_elements
 # export num_q_points

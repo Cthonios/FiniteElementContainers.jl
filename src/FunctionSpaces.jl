@@ -153,6 +153,7 @@ $(TYPEDFIELDS)
 its edges for an `HcurlField`.
 They are the same for an `H1Field`. `dof_signs` is `1` or `-1` for each entry of
 `dof_conns` if the dofs have a direction, and `nothing` otherwise.
+`elem_colors` is an [`AbstractColoring`](@ref) of the elements.
 """
 struct FunctionSpace{
   IsJuliaCSafe,
@@ -163,14 +164,15 @@ struct FunctionSpace{
   RV            <: AbstractVector{RT},
   ND,
   BTRE,
-  RefFEs
+  RefFEs,
+  C             <: AbstractColoring
 } <: AbstractFunctionSpace
   block_names::Vector{String}
   block_to_ref_fe_id::BTRE
   coords::H1Field{RT, RV, ND}
   dof_conns::Connectivity{IT, IV}
   dof_signs::Union{Nothing, Connectivity{IT, IV}}
-  elem_colors::NodalColoring{IT, IV}
+  elem_colors::C
   elem_conns::Connectivity{IT, IV}
   # need to remove this mabye?
   elem_id_maps::Vector{Vector{IT}} # TODO create new type for ID map similar to connectivity
@@ -185,7 +187,7 @@ struct FunctionSpace{
     new{
       is_juliac_safe, FT, eltype(elem_conns.data), typeof(elem_conns.data), 
       eltype(coords), typeof(coords.data), size(coords, 1),
-      typeof(block_to_ref_fe_id), typeof(ref_fes)
+      typeof(block_to_ref_fe_id), typeof(ref_fes), typeof(elem_colors)
     }(
       block_names, block_to_ref_fe_id, coords, dof_conns, dof_signs,
       elem_colors, elem_conns, elem_id_maps, node_id_map, ref_fes
@@ -199,26 +201,31 @@ function FunctionSpace(
   is_juliac_safe::Bool = false,
   p_degree::Union{Int, Nothing} = nothing,
   q_degree::Union{Int, Nothing} = nothing,
-) where {FT, QT <: ReferenceFiniteElements.AbstractQuadratureType}
-  return FunctionSpace{is_juliac_safe}(mesh, field_type, interp_type, QT; p_degree = p_degree, q_degree = q_degree)
+  coloring::Type{C} = DofColoring
+) where {FT, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
+  return FunctionSpace{is_juliac_safe}(
+    mesh, field_type, interp_type, QT;
+    p_degree = p_degree, q_degree = q_degree, coloring = coloring
+  )
 end
 
-function FunctionSpace{is_juliac_safe}(
+# the type of the coloring is otherwise not inferred when it is given as a keyword
+Base.@constprop :aggressive function FunctionSpace{is_juliac_safe}(
   mesh::AbstractMesh, ::Type{H1Field}, interp_type,
   q_type::Type{QT} = GaussLobattoLegendre;
   p_degree::Union{Int, Nothing} = nothing,
   q_degree::Union{Int, Nothing} = nothing,
-) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType}
+  coloring::Type{C} = DofColoring
+) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
   ref_fes = _setup_ref_fes(mesh, interp_type, p_degree, q_type, q_degree, Val{is_juliac_safe}())
   coords = mesh.nodal_coords
   conns = Connectivity(block_conns(mesh))
   elem_id_maps = block_id_maps(mesh)
   block_to_ref_fe_id = _setup_block_to_ref_fe_id(mesh, Val{is_juliac_safe}())
-  elem_colors = NodalColoring(mesh)
 
   return FunctionSpace{is_juliac_safe, H1Field}(
     mesh.element_block_names, block_to_ref_fe_id, coords, conns, nothing,
-    elem_colors, conns, elem_id_maps, mesh.node_id_map, ref_fes
+    coloring(conns), conns, elem_id_maps, mesh.node_id_map, ref_fes
   )
 end
 
@@ -233,7 +240,8 @@ function FunctionSpace{is_juliac_safe}(
   q_type::Type{QT} = GaussLobattoLegendre;
   p_degree::Union{Int, Nothing} = nothing,
   q_degree::Union{Int, Nothing} = nothing,
-) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType}
+  coloring::Type{C} = DofColoring
+) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
   elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
   if interp_type === RaviartThomas && is_juliac_safe
     throw(ArgumentError("RaviartThomas is not juliac-safe"))
@@ -241,7 +249,7 @@ function FunctionSpace{is_juliac_safe}(
   # TODO one dof per facet, i.e. only the lowest order space
   return _entity_function_space(
     FunctionSpace{is_juliac_safe, HdivField}, mesh, elements, MeshTopology(mesh).facets,
-    interp_type, q_type, p_degree, q_degree
+    interp_type, q_type, p_degree, q_degree, coloring
   )
 end
 
@@ -257,21 +265,22 @@ function FunctionSpace{is_juliac_safe}(
   q_type::Type{QT} = GaussLobattoLegendre;
   p_degree::Union{Int, Nothing} = nothing,
   q_degree::Union{Int, Nothing} = nothing,
-) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType}
+  coloring::Type{C} = DofColoring
+) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
   elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
   if interp_type !== NedelecFirstKind || is_juliac_safe || any(e -> ReferenceFiniteElements.dimension(e) != 2, elements)
     throw(ArgumentError("Hcurl spaces require NedelecFirstKind and a 2D mesh and are not juliac-safe"))
   end
   return _entity_function_space(
     FunctionSpace{is_juliac_safe, HcurlField}, mesh, elements, MeshTopology(mesh).edges,
-    interp_type, q_type, p_degree, q_degree
+    interp_type, q_type, p_degree, q_degree, coloring
   )
 end
 
 # one dof for each of the entities, with a sign for each element
 function _entity_function_space(
   type::Type{<:FunctionSpace{is_juliac_safe}}, mesh, elements, entities::MeshEntities,
-  interp_type, q_type, p_degree, q_degree
+  interp_type, q_type, p_degree, q_degree, coloring::Type{<:AbstractColoring}
 ) where is_juliac_safe
   ref_fes = _setup_ref_fes(mesh, interp_type, p_degree, q_type, q_degree, Val{is_juliac_safe}())
   coords = mesh.nodal_coords
@@ -281,13 +290,12 @@ function _entity_function_space(
   end)
   elem_id_maps = block_id_maps(mesh)
   block_to_ref_fe_id = _setup_block_to_ref_fe_id(mesh, Val{is_juliac_safe}())
-  # elements that share a facet also share its nodes
-  elem_colors = NodalColoring(mesh)
+  dof_conns = Connectivity(entities.elem_to_entities)
 
   return type(
     block_names(mesh), block_to_ref_fe_id, coords,
-    Connectivity(entities.elem_to_entities), Connectivity(entities.orientations),
-    elem_colors, conns, elem_id_maps, mesh.node_id_map, ref_fes
+    dof_conns, Connectivity(entities.orientations),
+    coloring(dof_conns), conns, elem_id_maps, mesh.node_id_map, ref_fes
   )
 end
 
@@ -302,8 +310,9 @@ function FunctionSpace{is_juliac_safe}(
   mesh::AbstractMesh, ::Type{L2Field}, interp_type,
   q_type::Type{QT} = GaussLobattoLegendre;
   p_degree::Union{Int, Nothing} = nothing,
-  q_degree::Union{Int, Nothing} = nothing
-) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType}
+  q_degree::Union{Int, Nothing} = nothing,
+  coloring::Type{C} = DofColoring
+) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
   is_juliac_safe && throw(ArgumentError("L2 spaces are not juliac-safe"))
   ref_fes = _setup_ref_fes(
     mesh, interp_type, p_degree, q_type, q_degree; interps_type = StaticL2Interpolants
@@ -312,19 +321,19 @@ function FunctionSpace{is_juliac_safe}(
   conns = Connectivity(map(block_conns(mesh), elements) do conn, element
     conn[1:ReferenceFiniteElements.num_vertices_per_cell(element), :]
   end)
-  dof_conns = similar.(block_conns(mesh), Int.(map(num_cell_dofs, values(ref_fes))), size.(block_conns(mesh), 2))
+  block_dofs = similar.(block_conns(mesh), Int.(map(num_cell_dofs, values(ref_fes))), size.(block_conns(mesh), 2))
   offset = 0
-  for dofs in dof_conns
+  for dofs in block_dofs
     dofs .= reshape(offset .+ eachindex(dofs), size(dofs))
     offset += length(dofs)
   end
   elem_id_maps = block_id_maps(mesh)
   block_to_ref_fe_id = _setup_block_to_ref_fe_id(mesh)
-  elem_colors = NodalColoring(mesh)
+  dof_conns = Connectivity(block_dofs)
 
   return FunctionSpace{false, L2Field}(
-    block_names(mesh), block_to_ref_fe_id, mesh.nodal_coords, Connectivity(dof_conns), nothing,
-    elem_colors, conns, elem_id_maps, mesh.node_id_map, ref_fes
+    block_names(mesh), block_to_ref_fe_id, mesh.nodal_coords, dof_conns, nothing,
+    coloring(dof_conns), conns, elem_id_maps, mesh.node_id_map, ref_fes
   )
 end
 

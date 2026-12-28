@@ -46,7 +46,7 @@ function assemble_matrix_free_action!(
         gpu_block_size = ASSEMBLE_MATRIX_FREE_ACTION_GPU_BLOCK_SIZE
       )
     end
-    KA.synchronize(backend)
+    _synchronize_color(fspace, backend)
   end
 end
 
@@ -66,9 +66,9 @@ function _assemble_block_matrix_free_action!(
   Solution <: FieldOrFields
 }
   dofs, nodes, signs = _element_connectivities(fspace, b)
-  field_b, U_b, U_old_b = _kernel_field(field, b), _kernel_field(U, b), _kernel_field(U_old, b)
+  field_b, U_b, U_old_b = _scatter_field(fspace, field, b), _kernel_field(U, b), _kernel_field(U_old, b)
   V_b = _kernel_field(V, b)
-  foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
+  foreach_element(block_elem_ids, b, KA.get_backend(field); block_size = gpu_block_size) do e
     dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
     x_el, u_el, u_el_old, v_el = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U_b, U_old_b, V_b)
     props_el = properties(props, e, b)
@@ -163,7 +163,7 @@ function assemble_matrix_free_action_full!(
         gpu_block_size = ASSEMBLE_MATRIX_FREE_ACTION_GPU_BLOCK_SIZE
       )
     end
-    KA.synchronize(backend)
+    _synchronize_color(fspace, backend)
   end
   # The free-DOF entry point above relies on `p.hvp_scratch_field`'s BC
   # slots being zero (it never writes them, and the kernel reads them as
@@ -239,7 +239,7 @@ function assemble_matrix_action!(
         )
       end
     end
-    KA.synchronize(backend)
+    _synchronize_color(fspace, backend)
   end
 end
 
@@ -260,9 +260,9 @@ function _assemble_block_matrix_action!(
   Solution <: FieldOrFields
 }
   dofs, nodes, signs = _element_connectivities(fspace, b)
-  field_b, U_b, U_old_b = _kernel_field(field, b), _kernel_field(U, b), _kernel_field(U_old, b)
+  field_b, U_b, U_old_b = _scatter_field(fspace, field, b), _kernel_field(U, b), _kernel_field(U_old, b)
   V_b = _kernel_field(V, b)
-  foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
+  foreach_element(block_elem_ids, b, KA.get_backend(field); block_size = gpu_block_size) do e
     dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
     x_el, u_el, u_el_old, v_el = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U_b, U_old_b, V_b)
     props_el = properties(props, e, b)
@@ -291,9 +291,9 @@ function _assemble_block_matrix_action!(
   Solution <: FieldOrFields
 }
   dofs, nodes, signs = _element_connectivities(fspace, b)
-  field_b, U_b, U_old_b = _kernel_field(field, b), _kernel_field(U, b), _kernel_field(U_old, b)
+  field_b, U_b, U_old_b = _scatter_field(fspace, field, b), _kernel_field(U, b), _kernel_field(U_old, b)
   V_b = _kernel_field(V, b)
-  foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
+  foreach_element(block_elem_ids, b, KA.get_backend(field); block_size = gpu_block_size) do e
     dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
     x_el, u_el, u_el_old, v_el = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U_b, U_old_b, V_b)
     props_el = properties(props, e, b)

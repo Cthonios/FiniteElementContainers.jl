@@ -76,11 +76,15 @@ function report(pkg, load, build, T0, T1)
     if MODE == "asm"
         @eval timeasm($rec, $build($load()))
     elseif MODE == "time"
-        # @timed is outside @eval so that all compilation is counted
+        # Two steps on the smallest mesh compile everything, @timed is outside @eval so that
+        # all of it is counted. The 100 steps are timed after that, including mesh and setup.
+        big = MESHFILE; global MESHFILE = joinpath(dirname(big), "hex8.msh")
+        warm = @timed @eval run1($load, $build, 2)
+        rec("load", (T1 - T0)/1e9); rec("compile", warm.compile_time)
+        global MESHFILE = big; GC.gc(true)
         st = @timed @eval run1($load, $build, NSTEPS)
-        total = (time_ns() - T0)/1e9
         (_, s, (x, its, cg, t)) = st.value
-        rec("total", total); rec("load", (T1 - T0)/1e9); rec("wall", st.time); rec("compile", st.compile_time)
+        rec("run", st.time); rec("run_compile", st.compile_time)
         rec("residual", t[1]); rec("stiffness", t[2]); rec("linsolve", t[3])
         rec("gc", st.gctime); rec("bytes", st.bytes)
         rec("its", its); rec("cg", cg); rec("normU", norm(@eval $(s.full)($x)))

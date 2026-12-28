@@ -361,6 +361,8 @@ function Adapt.adapt_structure(to, field::FEC.L2FieldView{T, D, NF}) where {T, D
     return FEC.L2FieldView{T, typeof(data), NF}(data, field.offset)
 end
 
+Adapt.adapt_structure(to, x::FEC.AtomicVector) = FEC.AtomicVector(adapt(to, x.data))
+
 function Adapt.adapt_structure(to, field::FEC.BlockField)
     return FEC.BlockField(map(x -> adapt(to, x), field.fields))
 end
@@ -462,16 +464,16 @@ function Adapt.adapt_storage(to, int::FEC.AbstractIntegral)
 end
 
 # mesh
-function Adapt.adapt_structure(to, bc::FEC.NodalBlockColoring)
-  return FEC.NodalBlockColoring(
+function Adapt.adapt_structure(to, bc::FEC.BlockColoring)
+  return FEC.BlockColoring(
     adapt(to, bc.colors),
     bc.color_offsets,
     adapt(to, bc.color_elems)
   )
 end
 
-function Adapt.adapt_structure(to, mc::FEC.NodalColoring)
-  return FEC.NodalColoring(
+function Adapt.adapt_structure(to, mc::FEC.DofColoring)
+  return FEC.DofColoring(
     map(x -> adapt(to, x), mc.blocks),
     mc.num_colors,
     mc.shared

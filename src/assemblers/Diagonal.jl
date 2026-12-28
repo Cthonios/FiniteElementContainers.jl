@@ -65,7 +65,7 @@ function assemble_diagonal!(
         )
       end
     end
-    KA.synchronize(backend)
+    _synchronize_color(fspace, backend)
   end
   return nothing
 end

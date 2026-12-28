@@ -36,6 +36,9 @@ Gmsh = "705231aa-382f-11e9-3f0c-b7cb4346fdeb"
 Metis = "2679e427-3c69-5b7f-982b-ece356f1e94b"
 PartitionedArrays = "5a9dfac6-5c52-46f7-8278-5e2210713be9"
 
+[sources]
+ReferenceFiniteElements = {path = "../ReferenceFiniteElements.jl"}
+
 [extensions]
 AMDGPUExt = ["AMDGPU", "Adapt"]
 AdaptExt = "Adapt"

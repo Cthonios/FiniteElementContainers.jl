@@ -29,11 +29,12 @@ function assemble_vector_source!(storage, pattern, dof, Uu, p)
   for color in 1:num_colors(fspace)
     _foreach_source(sources, fspace) do ref_fe, b, cache, _
       _assemble_block_vector_source!(
-        storage,
+        _scatter_field(fspace, storage, b),
         b, get_elements_by_color(fspace, b, color), conns.data, block_offset(conns, b),
         ref_fe, X, U, cache.vals
       )
     end
+    _synchronize_color(fspace, KA.get_backend(storage))
   end
   return nothing
 end
@@ -42,7 +43,7 @@ function _assemble_block_vector_source!(
   field::AbstractField, b::Int, block_elem_ids, conns, coffset, ref_fe, X, U, vals
 )
   # need to maybe make this fec_foreach
-  foreach_element(block_elem_ids, b; block_size = ASSEMBLE_VECTOR_SOURCE_GPU_BLOCK_SIZE) do e
+  foreach_element(block_elem_ids, b, KA.get_backend(field); block_size = ASSEMBLE_VECTOR_SOURCE_GPU_BLOCK_SIZE) do e
     conn = connectivity(ref_fe, conns, e, coffset)
     X_el = _element_level_fields_flat(X, ref_fe, conn)
     R_el = _element_storage(AssembledVector(), field, ref_fe, U, conn, nothing, e)

@@ -80,6 +80,7 @@ function BlockSparseMatrixAssembler(
     use_inplace_methods::Bool = false
 )
     _check_compatible_fields(dofs)
+    dofs = _share_coloring(dofs)
     field_assemblers = map(dofs) do dof
         SparseMatrixAssembler(dof; use_inplace_methods = use_inplace_methods, matrix_free = true)
     end
@@ -176,11 +177,8 @@ function _check_compatible_fields(dofs::DofManagers)
             )
         _have_same_elements(first(fspaces), fspace) ||
             _incompatible_block_fields("The meshes of the function spaces number their elements differently.")
-        _is_valid_coloring(first(fspaces), fspace) ||
-            _incompatible_block_fields(
-                "Elements that share nodes in a field do not share any in the first one. " *
-                "Put the field with the most connected elements first."
-            )
+        (fspace.elem_colors isa NoColoring) == (first(fspaces).elem_colors isa NoColoring) ||
+            _incompatible_block_fields("Either all or none of the function spaces can have a coloring.")
     end
     return nothing
 end
@@ -199,17 +197,26 @@ function _have_same_elements(fspace_1, fspace_2)
     return true
 end
 
-# the kernels use the coloring of the first field for all of them
-function _is_valid_coloring(fspace_1, fspace_2)
-    last_color = zeros(Int, num_entities(fspace_2))
-    for color in 1:num_colors(fspace_1), b in 1:num_blocks(fspace_1)
-        conns = connectivity(fspace_2, b)
-        for e in get_elements_by_color(fspace_1, b, color), n in axes(conns, 1)
-            last_color[conns[n, e]] == color && return false
-            last_color[conns[n, e]] = color
-        end
+# The kernels use the coloring of the first field for all of them. If it does not separate
+# the dofs of the others, the first field gets one of the dofs of all fields.
+function _share_coloring(dofs::DofManagers)
+    fspaces = map(function_space, dofs)
+    coloring = first(fspaces).elem_colors
+    (coloring isa NoColoring || all(V -> validate_coloring(V.dof_conns, coloring), fspaces)) && return dofs
+    offsets = (0, cumsum(map(num_entities, fspaces))...)
+    conns = map(1:num_blocks(first(fspaces))) do b
+        reduce(vcat, map((V, offset) -> connectivity(V, b) .+ offset, fspaces, offsets[1:end - 1]))
     end
-    return true
+    return (_with_coloring(first(dofs), DofColoring(Connectivity(conns))), Base.tail(dofs)...)
+end
+
+function _with_coloring(dof::DofManager{Condensed}, coloring::AbstractColoring) where Condensed
+    (; var) = dof
+    V = var.fspace
+    fields = map(name -> name === :elem_colors ? coloring : getfield(V, name), fieldnames(typeof(V)))
+    fspace = FunctionSpace{_is_juliac_safe(V), _field_type(V)}(fields...)
+    ids = map(name -> getfield(dof, name), Base.front(fieldnames(typeof(dof))))
+    return DofManager{Condensed}(ids..., typeof(var)(fspace, names(var)))
 end
 
 #######################################################################
@@ -381,6 +388,10 @@ const FunctionSpaces = Tuple{FunctionSpace, Vararg{FunctionSpace}}
 const ReferenceFEs = Tuple{ReferenceFE, Vararg{ReferenceFE}}
 
 num_colors(fspaces::FunctionSpaces) = num_colors(first(fspaces))
+_synchronize_color(fspaces::FunctionSpaces, backend) = _synchronize_color(first(fspaces), backend)
+function _scatter_field(fspaces::FunctionSpaces, field::BlockField, b::Int)
+    return BlockField(map((V, f) -> _scatter_field(V, f, b), fspaces, field.fields))
+end
 
 @inline _vector_block_storage(storage::BlockField, pattern, b::Int) = storage
 

@@ -66,7 +66,7 @@ function assemble_vector!(
         )
       end
     end
-    KA.synchronize(backend)
+    _synchronize_color(fspace, backend)
   end
   return nothing
 end
@@ -96,8 +96,8 @@ function _assemble_vector_block!(
   R        <: AssembledReturnType
 }
   dofs, nodes, signs = _element_connectivities(fspace, b)
-  field_b, U_b, U_old_b = _kernel_field(field, b), _kernel_field(U, b), _kernel_field(U_old, b)
-  foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
+  field_b, U_b, U_old_b = _scatter_field(fspace, field, b), _kernel_field(U, b), _kernel_field(U_old, b)
+  foreach_element(block_elem_ids, b, KA.get_backend(field); block_size = gpu_block_size) do e
     dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
     x_el, u_el, u_el_old = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U_b, U_old_b)
     props_el = properties(props, e, b)
@@ -124,8 +124,8 @@ function _assemble_vector_block!(
   Solution <: FieldOrFields
 }
   dofs, nodes, signs = _element_connectivities(fspace, b)
-  field_b, U_b, U_old_b = _kernel_field(field, b), _kernel_field(U, b), _kernel_field(U_old, b)
-  foreach_element(block_elem_ids, b; block_size = gpu_block_size) do e
+  field_b, U_b, U_old_b = _scatter_field(fspace, field, b), _kernel_field(U, b), _kernel_field(U_old, b)
+  foreach_element(block_elem_ids, b, KA.get_backend(field); block_size = gpu_block_size) do e
     dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
     x_el, u_el, u_el_old = element_level_fields(ref_fe, dofs_e, nodes_e, signs_e, X, U_b, U_old_b)
     props_el = properties(props, e, b)

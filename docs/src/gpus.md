@@ -29,6 +29,7 @@ Things to know:
 - Call `create_parameters` before moving the data. It sets up the constrained dofs on the CPU.
 - Create the solver after moving the assembler.
 - Use `IterativeLinearSolver`. `DirectLinearSolver` only works on the CPU.
+- Use `coloring = NoColoring` for the function space, in particular for tetrahedra. See [Coloring](@ref).
 - `cpu`, `cuda` and `rocm` return a moved copy. The original is not updated.
 
 ## Writing kernels for GPUs

@@ -412,7 +412,7 @@ function _write_topology_meshes(ranks, dir)
             # between ranks is then the only one with it in its side set, and for
             # any decomposition some of them are not on the owner of the node.
             if type == "tri"
-                coloring = FiniteElementContainers.NodalColoring(mesh)
+                coloring = DofColoring(FiniteElementContainers.Connectivity(FiniteElementContainers.block_conns(mesh)))
                 for c in 1:FiniteElementContainers.num_colors(coloring)
                     name = "color_$c"
                     elems = FiniteElementContainers.get_elements_by_color(coloring, 1, c)
@@ -428,7 +428,7 @@ function _write_topology_meshes(ranks, dir)
         # nodes between ranks has an element of block_1 on only one of them.
         mesh = StructuredMesh("tri", (0., 0.), (1., 1.), (7, 6))
         conn = mesh.element_conns["block_1"]
-        elems = FiniteElementContainers.get_elements_by_color(FiniteElementContainers.NodalColoring(mesh), 1, 1)
+        elems = FiniteElementContainers.get_elements_by_color(DofColoring(FiniteElementContainers.Connectivity(FiniteElementContainers.block_conns(mesh))), 1, 1)
         others = setdiff(axes(conn, 2), elems)
         mesh.element_conns["block_1"], mesh.element_conns["block_2"] = conn[:, elems], conn[:, others]
         mesh.element_id_maps["block_1"] = collect(eachindex(elems))

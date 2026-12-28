@@ -23,6 +23,16 @@ end
 function _element_connectivities(fspace::FunctionSpace{B, FT}, b::Int) where {B, FT <: HcurlOrHdivField}
   return _block_data(fspace.dof_conns, b), _block_data(fspace.elem_conns, b), _block_data(fspace.dof_signs, b)
 end
+# the field of block b that the element loop adds to
+_scatter_field(fspace::FunctionSpace, field, b::Int) = _scatter_field(fspace.elem_colors, _kernel_field(field, b))
+_scatter_field(::AbstractColoring, field) = field
+_scatter_field(::NoColoring, field) = _atomic_field(field)
+
+# elements of the next color can share dofs with those of this one
+_synchronize_color(fspace::FunctionSpace, backend) = _synchronize_color(fspace.elem_colors, backend)
+_synchronize_color(::AbstractColoring, backend) = KA.synchronize(backend)
+_synchronize_color(::NoColoring, backend) = nothing
+
 _block_data(conns::Connectivity, b::Int) = get_data(conns), block_offset(conns, b)
 
 foreach_element(f, fspace::FunctionSpace, b::Int; kwargs...) = foreach_element(f, fspace.dof_conns, b; kwargs...)
@@ -147,7 +157,7 @@ function _assemble_element!(
     for n in axes(conns, 1)
       global_id = n_dofs * (conns[n] - 1) + d
       local_id = n_dofs * (n - 1) + d
-      storage[global_id] += R_el[local_id]
+      _add_entry!(get_data(storage), global_id - _data_offset(storage), R_el[local_id])
     end
   end
   return nothing
