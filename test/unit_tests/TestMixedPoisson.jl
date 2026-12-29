@@ -31,12 +31,14 @@ function test_l2_function_space()
   @test FiniteElementContainers.block_offset(U, 2) == n_1 + 1
   @test length(U) == n_1 + length(connectivity(V, 2))
 
-  # only the vertices are used for the geometry
-  mesh = UnstructuredMesh("gmsh/quad9.geo")
-  V = FunctionSpace(mesh, L2Field, Lagrange; p_degree = 2)
-  @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
-  @test size(connectivity(V, 1), 1) == 9
-  @test_throws ArgumentError FunctionSpace(mesh, L2Field, Lagrange; is_juliac_safe = true)
+  if "--test-gmsh" in ARGS
+    # only the vertices are used for the geometry
+    mesh = UnstructuredMesh("gmsh/quad9.geo")
+    V = FunctionSpace(mesh, L2Field, Lagrange; p_degree = 2)
+    @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
+    @test size(connectivity(V, 1), 1) == 9
+    @test_throws ArgumentError FunctionSpace(mesh, L2Field, Lagrange; is_juliac_safe = true)
+  end
 end
 
 # polynomials of degree p are in the space on affine elements

@@ -1,8 +1,8 @@
 # @testitem "Meshes - test_gmsh_mesh" tags=[:gmsh] begin
 #   using Gmsh
 function test_gmsh_mesh()
-  geo_file_tri3 = Base.source_dir() * "/gmsh/square_meshed_with_tris.geo"
-  msh_file_tri3 = Base.source_dir() * "/gmsh/square_meshed_with_tris.msh"
+  geo_file_tri3 = "gmsh/square_meshed_with_tris.geo"
+  msh_file_tri3 = "gmsh/square_meshed_with_tris.msh"
   mesh = UnstructuredMesh(geo_file_tri3)
   mesh = UnstructuredMesh(msh_file_tri3)
 end
@@ -225,10 +225,12 @@ function test_write_unstructured_meshes()
     end
   end
 
-  # the element ids are not the positions of the elements in the file
-  mesh = UnstructuredMesh("gmsh/square_meshed_with_tris.msh")
-  @test mesh.element_id_map != eachindex(mesh.element_id_map)
-  test_write_mesh(mesh)
+  if "--test-gmsh" in ARGS
+    # the element ids are not the positions of the elements in the file
+    mesh = UnstructuredMesh("gmsh/square_meshed_with_tris.msh")
+    @test mesh.element_id_map != eachindex(mesh.element_id_map)
+    test_write_mesh(mesh)
+  end
 
   # block ids which are not the block indices, then also not ascending, and
   # side sets which are not on the first block
@@ -363,10 +365,11 @@ function test_mesh_topology()
     )
   end
 
-  for file_name in (
-    "mesh/square_quad_mesh.g", "mesh/multi_block_mesh_quad4_tri3.g",
-    "gmsh/square_meshed_with_tris.msh", "gmsh/quad9.geo", "gmsh/cube_tet10.geo"
-  )
+  file_names = ["mesh/square_quad_mesh.g", "mesh/multi_block_mesh_quad4_tri3.g"]
+  if "--test-gmsh" in ARGS
+    append!(file_names, ["gmsh/square_meshed_with_tris.msh", "gmsh/quad9.geo", "gmsh/cube_tet10.geo"])
+  end
+  for file_name in file_names
     mesh = UnstructuredMesh(file_name)
     topology = FEC.MeshTopology(mesh)
     test_mesh_topology(
@@ -432,41 +435,45 @@ end
   test_write_unstructured_meshes()
   test_structured_mesh_post_processor()
   test_bad_mesh_file_type()
-  test_gmsh_sidesets(
-    "gmsh/square_meshed_with_tris.msh", ([1, 2], [2, 3], [3, 1]),
-    ("left" => 10, "right" => 10, "boundary" => 40)
-  )
-  test_gmsh_sidesets(
-    "gmsh/cube_hex.geo",
-    ([1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [1, 5, 8, 4], [1, 4, 3, 2], [5, 6, 7, 8]),
-    ("left" => 9, "right" => 9, "boundary" => 54)
-  )
+  if "--test-gmsh" in ARGS
+    test_gmsh_sidesets(
+      "gmsh/square_meshed_with_tris.msh", ([1, 2], [2, 3], [3, 1]),
+      ("left" => 10, "right" => 10, "boundary" => 40)
+    )
+    test_gmsh_sidesets(
+      "gmsh/cube_hex.geo",
+      ([1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [1, 5, 8, 4], [1, 4, 3, 2], [5, 6, 7, 8]),
+      ("left" => 9, "right" => 9, "boundary" => 54)
+    )
+  end
   test_mesh_topology()
 end
 
-@testset "Quadratic tetrahedra from gmsh" begin
-  mesh = UnstructuredMesh(joinpath(@__DIR__, "..", "gmsh", "cube_tet10.geo"))
-  X, conns = mesh.nodal_coords, mesh.element_conns["cube"]
-  # each edge node is in the middle of the vertices the shape functions expect
-  for (n, (i, j)) in enumerate(((1, 2), (2, 3), (3, 1), (1, 4), (2, 4), (3, 4)))
-    @test X[:, conns[4 + n, :]] ≈ (X[:, conns[i, :]] + X[:, conns[j, :]]) / 2
-  end
+if "--test-gmsh" in ARGS
+  @testset "Quadratic tetrahedra from gmsh" begin
+    mesh = UnstructuredMesh(joinpath(@__DIR__, "..", "gmsh", "cube_tet10.geo"))
+    X, conns = mesh.nodal_coords, mesh.element_conns["cube"]
+    # each edge node is in the middle of the vertices the shape functions expect
+    for (n, (i, j)) in enumerate(((1, 2), (2, 3), (3, 1), (1, 4), (2, 4), (3, 4)))
+      @test X[:, conns[4 + n, :]] ≈ (X[:, conns[i, :]] + X[:, conns[j, :]]) / 2
+    end
 
-  # the integral of y^2 over a side is 1/3, and 0 over all other sides
-  for (name, x) in (("left", 0.), ("right", 1.))
-    @test all(X[1, mesh.sideset_nodes[name]] .≈ x)
-    u = ScalarFunction(FunctionSpace(mesh, H1Field, Lagrange), "u")
-    asm = SparseMatrixAssembler(u)
-    physics = Poisson((x, t) -> 0.)
-    nbcs = [NeumannBC("u", (x, t) -> SVector{1, Float64}(x[2]^2), name)]
-    p = create_parameters(mesh, asm, physics, create_properties(physics); neumann_bcs = nbcs)
-    update_bc_values!(p, asm)
-    fill!(asm.residual_storage.data, 0.)
-    assemble_vector_neumann_bc!(asm, create_unknowns(asm), p)
-    @test sum(residual(asm)) ≈ 1 / 3
-    @test sum(X[1, :] .* asm.residual_storage[1, :]) ≈ x / 3 atol = 1e-12
-  end
+    # the integral of y^2 over a side is 1/3, and 0 over all other sides
+    for (name, x) in (("left", 0.), ("right", 1.))
+      @test all(X[1, mesh.sideset_nodes[name]] .≈ x)
+      u = ScalarFunction(FunctionSpace(mesh, H1Field, Lagrange), "u")
+      asm = SparseMatrixAssembler(u)
+      physics = Poisson((x, t) -> 0.)
+      nbcs = [NeumannBC("u", (x, t) -> SVector{1, Float64}(x[2]^2), name)]
+      p = create_parameters(mesh, asm, physics, create_properties(physics); neumann_bcs = nbcs)
+      update_bc_values!(p, asm)
+      fill!(asm.residual_storage.data, 0.)
+      assemble_vector_neumann_bc!(asm, create_unknowns(asm), p)
+      @test sum(residual(asm)) ≈ 1 / 3
+      @test sum(X[1, :] .* asm.residual_storage[1, :]) ≈ x / 3 atol = 1e-12
+    end
 
-  mesh_p = linear_mesh(mesh)
-  @test mesh_p.nodal_coords[:, mesh_p.element_conns["cube"]] ≈ X[:, conns[1:4, :]]
+    mesh_p = linear_mesh(mesh)
+    @test mesh_p.nodal_coords[:, mesh_p.element_conns["cube"]] ≈ X[:, conns[1:4, :]]
+  end
 end

@@ -127,11 +127,13 @@ function test_poisson_mixed_with_structured_mesh(gold_file, output_file, mesh, p
 end
 
 @testset "Regression test - poisson mixed dirichlet and neumann" begin
-    # gmsh tests
-    gold_file, mesh, physics, props, u = _poisson_mixed_helper("gmsh/square_meshed_with_tris.msh")
-    mktempdir() do dir
-        output_file = joinpath(dir, "poisson.e")
-        test_poisson_mixed_with_gmsh(gold_file, output_file, mesh, physics, props, u)
+    if "--test-gmsh" in ARGS
+        # gmsh tests
+        gold_file, mesh, physics, props, u = _poisson_mixed_helper("gmsh/square_meshed_with_tris.msh")
+        mktempdir() do dir
+            output_file = joinpath(dir, "poisson.e")
+            test_poisson_mixed_with_gmsh(gold_file, output_file, mesh, physics, props, u)
+        end
     end
 
     # structured mesh tests

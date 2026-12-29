@@ -1,6 +1,9 @@
 include("TestAssemblers.jl")
 include("TestBCs.jl")
-include("TestBlockAssemblers.jl")
+# all of these tests are on a gmsh mesh
+if "--test-gmsh" in ARGS
+    include("TestBlockAssemblers.jl")
+end
 include("TestBlockOrdering.jl")
 include("TestColoring.jl")
 include("TestDofManagers.jl")

@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 jobs:
   test:
-    name: Julia ${{ matrix.version }} - self-hosted - ${{ matrix.arch }} - ${{ github.event_name }}
+    name: Julia ${{ matrix.version }} - self-hosted - ${{ matrix.arch }} - ${{ matrix.test_flag }} - ${{ github.event_name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -26,6 +26,9 @@ jobs:
           # - windows-latest
         arch:
           - x64
+        test_flag:
+          - '--test-gmsh'
+          - '--test-parrays'
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
@@ -35,7 +38,7 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       - name: test-regression-tests
         run: |
-          julia --project=@. -e 'import Pkg; Pkg.test("FiniteElementContainers"; coverage=true, julia_args=["--check-bounds=yes", "--compiled-modules=yes", "--depwarn=yes"], force_latest_compatible_version=false, allow_reresolve=true, test_args=["--ignore-unit-tests", "--regression-tests"])'
+          julia --project=@. -e 'import Pkg; Pkg.test("FiniteElementContainers"; coverage=true, julia_args=["--check-bounds=yes", "--compiled-modules=yes", "--depwarn=yes"], force_latest_compatible_version=false, allow_reresolve=true, test_args=["--ignore-unit-tests", "--regression-tests", "${{ matrix.test_flag }}"])'
       - uses: julia-actions/julia-processcoverage@v1
       - uses: codecov/codecov-action@v6
         with:
