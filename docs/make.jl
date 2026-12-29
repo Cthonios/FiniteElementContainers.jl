@@ -15,6 +15,7 @@ workdir = mktempdir()
 assets = joinpath(@__DIR__, "src", "assets")
 moose = joinpath(@__DIR__, "..", "examples", "moose-tutorials-clone")
 for file in (
+    joinpath(@__DIR__, "plotting.jl"),
     joinpath(assets, "square.geo"),
     joinpath(assets, "square_quads.geo"),
     joinpath(assets, "cooks_membrane.geo"),
@@ -22,6 +23,7 @@ for file in (
     joinpath(assets, "cube.geo"),
     joinpath(assets, "channel.geo"),
     joinpath(assets, "cylinder.geo"),
+    joinpath(assets, "darcy_channel.geo"),
     joinpath(assets, "two_materials.geo"),
     joinpath(assets, "input.toml"),
     joinpath(moose, "ex01", "mug.e"),
@@ -59,7 +61,9 @@ makedocs(;
             "7 Mixed formulation"            => "tutorials/7_mixed_formulation.md",
             "8 Cahn-Hilliard equation"       => "tutorials/8_cahn_hilliard_equation.md",
             "9 Stokes flow"                  => "tutorials/9_stokes_flow.md",
-            "10 Navier-Stokes equations"     => "tutorials/10_navier_stokes_equations.md"
+            "10 Navier-Stokes equations"     => "tutorials/10_navier_stokes_equations.md",
+            "11 Mixed Poisson equation"      => "tutorials/11_mixed_poisson_equation.md",
+            "12 Darcy flow"                  => "tutorials/12_darcy_flow.md"
         ],
         "Manual"          => [
             "Setting up a problem" => [

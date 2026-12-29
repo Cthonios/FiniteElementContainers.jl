@@ -40,6 +40,27 @@ write_field(pp, 1, ("distance",), distance)
 close(pp)
 ```
 
+## L2, Hdiv and Hcurl fields
+
+These fields have no values at the nodes. They are evaluated at the quadrature points and written as
+element variables with the number of the quadrature point at the end. Pass the function itself to
+`write_field`, not its names:
+
+```@example pp
+p = ScalarFunction(FunctionSpace(mesh, L2Field, Lagrange; p_degree = 0), "p")
+flux = ScalarFunction(FunctionSpace(mesh, HdivField, RaviartThomas), "flux")
+P, F = create_field(DofManager(p)), create_field(DofManager(flux))
+
+pp = PostProcessor(mesh, "output_mixed.e", p, flux)
+write_times(pp, 1, 0.0)
+write_field(pp, 1, p, P)
+write_field(pp, 1, flux, F)
+close(pp)
+pp.element_names
+```
+
+Set `q_degree` of the function space to change the number of points.
+
 ## Reading results
 
 A result file is an Exodus file and can be read with [Exodus.jl](https://github.com/cmhamel/Exodus.jl):

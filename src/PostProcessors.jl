@@ -64,59 +64,20 @@ function PostProcessor(
   vars...;
   extra_nodal_names::Vector{String} = String[]
 )
-
-  # scratch arrays for var names
-  element_var_names = String[]
-  nodal_var_names = String[]
-  quadrature_var_names = String[]
-
-  for var in vars
-    if var.fspace isa FunctionSpace && _field_type(var.fspace) != H1Field
-      throw(ArgumentError("Output of $(_field_type(var.fspace)) fields is not supported yet"))
-    end
-    if isa(var.fspace.coords, H1Field)
-      append!(nodal_var_names, names(var))
-    elseif isa(var.fspace.coords, L2Field)
-      append!(element_var_names, names(var))
-    # L2QuadratureField case below
-    elseif isa(var.fspace.coords, NamedTuple)
-      max_q_points = map(num_quadrature_points, values(var.fspace.ref_fes)) |> maximum
-      temp_names = Symbol[]
-      for name in names(var)
-        for q in 1:max_q_points
-          # push!(temp_names, Symbol(String(name) * "_$q"))
-          push!(temp_names, "$(name)_$q")
-        end
-      end
-      append!(quadrature_var_names, temp_names)
-    else
-      @assert false "Unsupported variable type currently $(typeof(var.fspace.coords))"
-    end
-  end
-
-  # convert symbols to strings and append extra nodal names
-  append!(nodal_var_names, extra_nodal_names)
-  all_el_var_names = element_var_names
-  append!(all_el_var_names, quadrature_var_names)
-
-  # TODO need to add all the quadrature values labelled by block id
-
   exo = ExodusDatabase(file_name, "rw")
+  pp = PostProcessor(file_name, exo, String[], String[], String[])
 
-  # TODO setup element and quadrature fields as well
-  if length(all_el_var_names) > 0
-    write_names(exo, ElementVariable, all_el_var_names)
+  try
+    foreach(var -> add_function!(pp, var), vars)
+    append!(pp.nodal_names, extra_nodal_names)
+    finalize_setup!(pp)
+    Exodus.write_time(exo, 1, 0.0)
+  catch
+    close(pp)
+    rethrow()
   end
 
-  if length(nodal_var_names) > 0
-    write_names(exo, NodalVariable, nodal_var_names)
-  end
-  Exodus.write_time(exo, 1, 0.0)
-  
-  return PostProcessor(
-    file_name, exo,
-    nodal_var_names, all_el_var_names, String[]
-  )
+  return pp
 end
 
 function PostProcessor{O}(::Type{<:ExodusMesh}, mesh, output_file) where O <: ExodusDatabase
@@ -128,28 +89,43 @@ end
 
 Base.close(pp::PostProcessor{O}) where O <: ExodusDatabase = Base.close(pp.field_output_db)
 
-# TODO finish me...
-# also start using me in the exodus pp
-function add_function!(pp::PostProcessor, u)
-  if isa(u.fspace.coords, H1Field)
-    append!(pp.nodal_names, names(u))
-  # elseif isa(u.fspace.coords, L2Field)
-  #   append!(pp.element_names, names(u))
-  # below will be deprecated soon
-  # elseif isa(u.fspace.coords, NamedTuple)
-  #   max_q_points = map(num_quadrature_points, values(u.fspace.ref_fes)) |> maximum
-  #   temp_names = Symbol[]
-  #   for name in names(var)
-  #     for q in 1:max_q_points
-  #       # push!(temp_names, Symbol(String(name) * "_$q"))
-  #       push!(temp_names, "$(name)_$q")
-  #     end
-  #   end
-  else
-    @assert false "Unsupported variable type"
-  end
+"""
+    add_function!(pp, u)
+
+Declare the variables of `u`. Call `finalize_setup!` after the last one. The variables are
+
+- `H1Field`: the nodal variables `names(u)`
+- `L2Field`: an element variable `name_q` for each name and quadrature point `q`
+- `HcurlField` and `HdivField`: element variables `name_x_q`, `name_y_q` and in 3D `name_z_q`
+"""
+add_function!(pp::PostProcessor, u::AbstractFunction) = _add_names!(pp, function_space(u), names(u))
+
+function _add_names!(pp, ::FunctionSpace{B, H1Field}, names) where B
+  append!(pp.nodal_names, names)
+  return nothing
 end
 
+function _add_names!(pp, fspace::FunctionSpace, names)
+  # blocks can have different numbers of quadrature points
+  nq = maximum(first, block_quadrature_sizes(fspace))
+  for name in _component_names(fspace, names), q in 1:nq
+    push!(pp.element_names, "$(name)_$q")
+  end
+  return nothing
+end
+
+_component_names(::FunctionSpace{B, L2Field}, names) where B = names
+function _component_names(fspace::FunctionSpace{B, FT}, names) where {B, FT <: HcurlOrHdivField}
+  exts = ("_x", "_y", "_z")[1:size(fspace.coords, 1)]
+  return [name * ext for name in names for ext in exts]
+end
+
+"""
+    finalize_setup!(pp)
+
+Write the names of all variables declared so far to the output file. Call it once, before
+the first `write_field`.
+"""
 function finalize_setup!(pp::PostProcessor{O}) where O <: ExodusDatabase
   if length(pp.nodal_names) > 0
     write_names(pp.field_output_db, NodalVariable, pp.nodal_names)
@@ -158,12 +134,17 @@ function finalize_setup!(pp::PostProcessor{O}) where O <: ExodusDatabase
   if length(pp.element_names) > 0
     write_names(pp.field_output_db, ElementVariable, pp.element_names)
   end
+  return nothing
 end
 
 """
     write_field(pp, n, names, field)
+    write_field(pp, n, u, field)
 
 Write the components of `field` as the nodal variables `names` at time index `n`.
+
+With the function `u` instead of its names, `field` holds the dofs of `u` in any function
+space. All but `H1Field`s are evaluated at the quadrature points, see [`add_function!`](@ref).
 """
 function write_field end
 
@@ -209,7 +190,7 @@ function write_field(
 ) where {O <: ExodusDatabase, T <: AbstractArray{<:Number, 3}}
   for q in axes(field, 2)
     for n in axes(field, 1)
-      var_name = "$(field_name)_$n_$q"
+      var_name = "$(field_name)_$(n)_$q"
       write_values(pp.field_output_db, ElementVariable, time_index, block_name, var_name, field[n, q, :])
     end
   end
@@ -221,6 +202,64 @@ function write_field(pp::PostProcessor{O}, time_index::Int, field_names, field::
     name = field_names[n]
     write_values(pp.field_output_db, NodalVariable, time_index, name, field[n, :])
   end
+end
+
+function write_field(
+  ::PostProcessor{O}, ::Int, field_names, field::Union{L2Field, HcurlOrHdivField}
+) where O <: ExodusDatabase
+  throw(ArgumentError("Pass the function instead of its names to write a field that is not an H1Field"))
+end
+
+function write_field(
+  pp::PostProcessor{O}, time_index::Int, u::AbstractFunction, field::H1Field
+) where O <: ExodusDatabase
+  return write_field(pp, time_index, names(u), field)
+end
+
+function write_field(
+  pp::PostProcessor{O}, time_index::Int, u::AbstractFunction, field::Union{L2Field, HcurlOrHdivField}
+) where O <: ExodusDatabase
+  fspace = function_space(u)
+  if !(field isa _field_type(fspace))
+    throw(ArgumentError("The field is not of the type of the function space"))
+  elseif length(field) != num_fields(u) * num_entities(fspace)
+    throw(DimensionMismatch("The field does not have the number of dofs of the function"))
+  end
+  component_names = _component_names(fspace, names(u))
+  for (b, block_name) in enumerate(block_names(fspace))
+    vals = _quadrature_values(block_reference_element(fspace, b), fspace, field, b)
+    for (n, name) in enumerate(component_names)
+      write_field(pp, time_index, block_name, name, vals[n, :, :])
+    end
+  end
+  return nothing
+end
+
+# components × quadrature points × elements of block b
+function _quadrature_values(ref_fe::ReferenceFE, fspace, field, b::Int)
+  nq, ne = block_quadrature_size(fspace, b)
+  nc = length(_component_names(fspace, ntuple(_ -> "", num_fields(field))))
+  vals = Array{eltype(field), 3}(undef, nc, nq, ne)
+  dofs, nodes, signs = _element_connectivities(fspace, b)
+  field_b = _kernel_field(field, b)
+  for e in 1:ne
+    dofs_e, nodes_e, signs_e = _element_connectivity(ref_fe, dofs, nodes, signs, e)
+    x_el = _element_coordinates(fspace.coords, nodes_e)
+    u_el = _element_values(field_b, ref_fe, dofs_e, signs_e)
+    for q in 1:nq
+      interps = map_interpolants(ref_fe, x_el, q)
+      vals[:, q, e] = _interpolate_components(u_el, interps.N)
+    end
+  end
+  return vals
+end
+
+# the components of the first field come first
+@inline function _interpolate_components(u_el::SVector{L, T}, N::SVector{NN}) where {L, T, NN}
+  return SMatrix{L ÷ NN, NN, T, L}(u_el.data) * N
+end
+@inline function _interpolate_components(u_el::SVector{L, T}, N::SMatrix{NN, ND}) where {L, T, NN, ND}
+  return vec(N' * SMatrix{L ÷ NN, NN, T, L}(u_el.data)')
 end
 
 """
