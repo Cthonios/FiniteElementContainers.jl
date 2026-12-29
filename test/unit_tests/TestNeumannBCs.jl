@@ -30,8 +30,10 @@ end
     test_neumann_assembly(mesh, ssets, (15., 15., 10., 10., 6., 6.))
   end
 
-  # elements with several sides in the side set
-  test_neumann_assembly(UnstructuredMesh("gmsh/cube_hex.geo"), ("boundary",), (6.,))
+  if "--test-gmsh" in ARGS
+    # elements with several sides in the side set
+    test_neumann_assembly(UnstructuredMesh("gmsh/cube_hex.geo"), ("boundary",), (6.,))
+  end
 
   # no Neumann BC on the first block and two on the third
   mktempdir() do dir

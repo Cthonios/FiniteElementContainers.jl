@@ -59,8 +59,10 @@ end
     test_robin_assembly(mesh, ThreeDimensional(), ssets, 6.)
   end
 
-  # elements with several sides in the side set
-  test_robin_assembly(UnstructuredMesh("gmsh/cube_hex.geo"), ThreeDimensional(), ("boundary",), 6.)
+  if "--test-gmsh" in ARGS
+    # elements with several sides in the side set
+    test_robin_assembly(UnstructuredMesh("gmsh/cube_hex.geo"), ThreeDimensional(), ("boundary",), 6.)
+  end
 
   # no Robin BC on the first block and two on the third
   mktempdir() do dir

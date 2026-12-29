@@ -64,15 +64,17 @@ function test_hdiv_function_space()
     @test V.dof_signs === nothing
   end
 
-  # only the vertices are used for the geometry
-  mesh = UnstructuredMesh("gmsh/quad9.geo")
-  V = FunctionSpace(mesh, HdivField, RaviartThomas)
-  @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
+  if "--test-gmsh" in ARGS
+    # only the vertices are used for the geometry
+    mesh = UnstructuredMesh("gmsh/quad9.geo")
+    V = FunctionSpace(mesh, HdivField, RaviartThomas)
+    @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
 
-  mesh = UnstructuredMesh("gmsh/cube_tet10.geo")
-  V = FunctionSpace(mesh, HdivField, RaviartThomas)
-  @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
-  @test_throws ArgumentError FunctionSpace(mesh, HdivField, RaviartThomas; is_juliac_safe = true)
+    mesh = UnstructuredMesh("gmsh/cube_tet10.geo")
+    V = FunctionSpace(mesh, HdivField, RaviartThomas)
+    @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
+    @test_throws ArgumentError FunctionSpace(mesh, HdivField, RaviartThomas; is_juliac_safe = true)
+  end
 end
 
 # the fluxes through the sides of each element add up to the integral of the divergence,
@@ -343,10 +345,12 @@ end
       dev == cpu || test_hdiv_backend(mesh, dev)
     end
   end
-  # linear fields are not in the space on quads that are not parallelograms
-  test_hdiv_unstructured(UnstructuredMesh("gmsh/square_meshed_with_tris.msh"), _hdiv_linear, 4.)
-  test_hdiv_unstructured(UnstructuredMesh("gmsh/cube_tet.geo"), _hdiv_linear, 6.)
-  test_hdiv_unstructured(UnstructuredMesh("gmsh/cube_hex.geo"), _hdiv_linear, 6.)
+  if "--test-gmsh" in ARGS
+    # linear fields are not in the space on quads that are not parallelograms
+    test_hdiv_unstructured(UnstructuredMesh("gmsh/square_meshed_with_tris.msh"), _hdiv_linear, 4.)
+    test_hdiv_unstructured(UnstructuredMesh("gmsh/cube_tet.geo"), _hdiv_linear, 6.)
+    test_hdiv_unstructured(UnstructuredMesh("gmsh/cube_hex.geo"), _hdiv_linear, 6.)
+  end
   test_hdiv_convergence("quad", 2, (9, 17, 33))
   test_hdiv_convergence("tri", 2, (9, 17, 33))
   test_hdiv_convergence("hex", 3, (5, 9, 13))

@@ -28,6 +28,11 @@ Pkg.test(; test_args = ["--test-amdgpu", "--test-cuda"])
 ```
 If a backend is not functional, those tests will be skipped. 
 
+Tests that need optional packages are off by default and can be turned on with the following flags
+* ```--test-gmsh``` tests that read meshes with Gmsh.jl
+* ```--test-parrays``` tests of the PartitionedArrays.jl extension
+* ```--test-mpi``` the PartitionedArrays.jl tests with MPI as well. This turns on ```--test-parrays```
+
 # Tutorials
 A set of tutorials can be found at the following [link](https://cthonios.github.io/FiniteElementContainers.jl/dev/)
 

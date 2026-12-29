@@ -1,4 +1,8 @@
-const _coloring_mesh = UnstructuredMesh("gmsh/cube_tet.geo")
+const _coloring_mesh = if "--test-gmsh" in ARGS
+  UnstructuredMesh("gmsh/cube_tet.geo")
+else
+  StructuredMesh("tet", (0., 0., 0.), (1., 1., 1.), (4, 4, 4))
+end
 
 # the number of colors needed at least
 _max_elements_per_dof(conns) = maximum(n -> count(==(n), conns.data), unique(conns.data))

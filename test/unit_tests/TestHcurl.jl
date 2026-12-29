@@ -64,10 +64,12 @@ function test_hcurl_function_space()
     @test_throws ArgumentError SparseMatrixAssembler(u)
   end
 
-  # only the vertices are used for the geometry
-  mesh = UnstructuredMesh("gmsh/quad9.geo")
-  V = FunctionSpace(mesh, HcurlField, NedelecFirstKind)
-  @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
+  if "--test-gmsh" in ARGS
+    # only the vertices are used for the geometry
+    mesh = UnstructuredMesh("gmsh/quad9.geo")
+    V = FunctionSpace(mesh, HcurlField, NedelecFirstKind)
+    @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
+  end
 end
 
 # the dofs of a gradient are the differences between the ends of the edges
@@ -223,7 +225,9 @@ end
       dev == cpu || test_hcurl_backend(mesh, dev)
     end
   end
-  test_hcurl_unstructured(UnstructuredMesh("gmsh/square_meshed_with_tris.msh"))
+  if "--test-gmsh" in ARGS
+    test_hcurl_unstructured(UnstructuredMesh("gmsh/square_meshed_with_tris.msh"))
+  end
   test_hcurl_convergence("quad")
   test_hcurl_convergence("tri")
 end

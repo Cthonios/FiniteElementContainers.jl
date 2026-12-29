@@ -257,15 +257,6 @@ function _stacked_field_gids(meshes, dofs)
     return gids(meshes[1], num_fields(dofs[1].var)), gids(meshes[2], num_fields(dofs[2].var)) .+ n_u
 end
 
-function _write_quad9_mesh(ranks, dir)
-    map_main(ranks) do _
-        mesh = UnstructuredMesh(joinpath(dirname(@__DIR__), "gmsh", "quad9.geo"))
-        FiniteElementContainers.write_to_file(mesh, joinpath(dir, "quad9.g"); force = true)
-    end
-    PartitionedArrays.barrier(ranks)
-    return nothing
-end
-
 # displacement and pressure on a quadratic mesh and its linear mesh
 function test_partitioned_block_assembler(ranks, dir, inplace)
     num_ranks = length(ranks)
@@ -778,7 +769,8 @@ function test_partitioned_arrays_ext(distribute)
     dir = _setup_partitioned_dir(ranks, [
         joinpath(test_dir, "ext", "square.g"),
         joinpath(test_dir, "mesh", "mechanics_coarse.g"),
-        joinpath(test_dir, "mesh", "multi_block_mesh_quad4_tri3.g")
+        joinpath(test_dir, "mesh", "multi_block_mesh_quad4_tri3.g"),
+        joinpath(test_dir, "mesh", "quad9.g")
     ])
 
     @testset "Poisson solve" begin
@@ -828,7 +820,6 @@ function test_partitioned_arrays_ext(distribute)
         )
     end
 
-    _write_quad9_mesh(ranks, dir)
     @testset "Block assembler, inplace = $inplace" for inplace in (false, true)
         test_partitioned_block_assembler(ranks, dir, inplace)
     end

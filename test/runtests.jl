@@ -13,10 +13,8 @@ import LinearAlgebra: diag
 using Adapt
 using Exodus
 using FiniteElementContainers
-using Gmsh
 using Krylov
 using LinearAlgebra
-using PartitionedArrays
 using ReferenceFiniteElements
 using SparseArrays
 using SparseMatricesCSR
@@ -34,12 +32,14 @@ if "--test-amdgpu-all" in ARGS
     push!(ARGS, "--regression-tests")
     push!(ARGS, "--test-amdgpu")
     push!(ARGS, "--test-apps")
+    push!(ARGS, "--test-gmsh")
     push!(ARGS, "--test-mpi")
 end
 
 if "--test-cpu-all" in ARGS
     push!(ARGS, "--regression-tests")
     push!(ARGS, "--test-apps")
+    push!(ARGS, "--test-gmsh")
     push!(ARGS, "--test-mpi")
 end
 
@@ -47,7 +47,13 @@ if "--test-cuda-all" in ARGS
     push!(ARGS, "--regression-tests")
     push!(ARGS, "--test-apps")
     push!(ARGS, "--test-cuda")
+    push!(ARGS, "--test-gmsh")
     push!(ARGS, "--test-mpi")
+end
+
+# the MPI tests are run through PartitionedArrays
+if "--test-mpi" in ARGS
+    push!(ARGS, "--test-parrays")
 end
 
 if "--ignore-unit-tests" in ARGS
@@ -69,7 +75,13 @@ if "--test-cuda" in ARGS
     @eval using CUDA
 end
 
-if "--test-mpi" in ARGS @eval using PartitionedArrays end
+if "--test-gmsh" in ARGS
+    @eval using Gmsh
+end
+
+if "--test-parrays" in ARGS
+    @eval using PartitionedArrays
+end
 
 include("TestUtils.jl")
 
@@ -95,4 +107,6 @@ end
 
 # extensions
 include("unit_tests/TestAppTools.jl")
-include("ext/TestPartitionedArraysExt.jl")
+if "--test-parrays" in ARGS
+    @eval include("ext/TestPartitionedArraysExt.jl")
+end

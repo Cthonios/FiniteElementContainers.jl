@@ -239,17 +239,19 @@ end
         test_poisson_dirichlet_with_sidesets(gold_file, output_file, mesh, physics, props, u)
     end
 
-    # gmesh tests
-    gold_file, mesh, physics, props, u = _poisson_dirichlet_helper("gmsh/square_meshed_with_tris.geo")
-    mktempdir() do dir
-        output_file = joinpath(dir, "poisson.e")
-        test_poisson_dirichlet_with_nodesets_gmsh(gold_file, output_file, mesh, physics, props, u)
-    end
+    if "--test-gmsh" in ARGS
+        # gmesh tests
+        gold_file, mesh, physics, props, u = _poisson_dirichlet_helper("gmsh/square_meshed_with_tris.geo")
+        mktempdir() do dir
+            output_file = joinpath(dir, "poisson.e")
+            test_poisson_dirichlet_with_nodesets_gmsh(gold_file, output_file, mesh, physics, props, u)
+        end
 
-    gold_file, mesh, physics, props, u = _poisson_dirichlet_helper("gmsh/square_meshed_with_tris.msh")
-    mktempdir() do dir
-        output_file = joinpath(dir, "poisson.e")
-        test_poisson_dirichlet_with_nodesets_gmsh(gold_file, output_file, mesh, physics, props, u)
+        gold_file, mesh, physics, props, u = _poisson_dirichlet_helper("gmsh/square_meshed_with_tris.msh")
+        mktempdir() do dir
+            output_file = joinpath(dir, "poisson.e")
+            test_poisson_dirichlet_with_nodesets_gmsh(gold_file, output_file, mesh, physics, props, u)
+        end
     end
 
     # multiblock tests
