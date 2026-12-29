@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>11 Mixed Poisson equation · FiniteElementContainers.jl</title><meta name="title" content="11 Mixed Poisson equation · FiniteElementContainers.jl"/><meta property="og:title" content="11 Mixed Poisson equation · FiniteElementContainers.jl"/><meta property="twitter:title" content="11 Mixed Poisson equation · FiniteElementContainers.jl"/><meta name="description" content="Documentation for FiniteElementContainers.jl."/><meta property="og:description" content="Documentation for FiniteElementContainers.jl."/><meta property="twitter:description" content="Documentation for FiniteElementContainers.jl."/><meta property="og:url" content="https://cthonios.github.io/FiniteElementContainers.jl/tutorials/11_mixed_poisson_equation/"/><meta property="twitter:url" content="https://cthonios.github.io/FiniteElementContainers.jl/tutorials/11_mixed_poisson_equation/"/><link rel="canonical" href="https://cthonios.github.io/FiniteElementContainers.jl/tutorials/11_mixed_poisson_equation/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">FiniteElementContainers.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting_started/">Getting started</a></li><li><span class="tocitem">Tutorials</span><ul><li><a class="tocitem" href="../1_poisson_equation/">1 Poisson equation</a></li><li><a class="tocitem" href="../2_advection_diffusion_equation/">2 Advection-diffusion equation</a></li><li><a class="tocitem" href="../3_coupled_problem/">3 Coupled problem</a></li><li><a class="tocitem" href="../4_transient_problem/">4 Transient problem</a></li><li><a class="tocitem" href="../5_solid_mechanics/">5 Solid mechanics</a></li><li><a class="tocitem" href="../6_in_place_kernels/">6 In-place kernels</a></li><li><a class="tocitem" href="../7_mixed_formulation/">7 Mixed formulation</a></li><li><a class="tocitem" href="../8_cahn_hilliard_equation/">8 Cahn-Hilliard equation</a></li><li><a class="tocitem" href="../9_stokes_flow/">9 Stokes flow</a></li><li><a class="tocitem" href="../10_navier_stokes_equations/">10 Navier-Stokes equations</a></li><li class="is-active"><a class="tocitem" href>11 Mixed Poisson equation</a><ul class="internal"><li><a class="tocitem" href="#The-problem"><span>The problem</span></a></li><li><a class="tocitem" href="#Defining-the-physics"><span>Defining the physics</span></a></li><li><a class="tocitem" href="#Choosing-the-elements"><span>Choosing the elements</span></a></li><li><a class="tocitem" href="#Solving"><span>Solving</span></a></li><li><a class="tocitem" href="#Measuring-the-error"><span>Measuring the error</span></a></li><li><a class="tocitem" href="#Writing-and-reading-the-result"><span>Writing and reading the result</span></a></li><li><a class="tocitem" href="#Plotting"><span>Plotting</span></a></li><li><a class="tocitem" href="#In-place-kernels"><span>In-place kernels</span></a></li><li><a class="tocitem" href="#Exercises"><span>Exercises</span></a></li></ul></li><li><a class="tocitem" href="../12_darcy_flow/">12 Darcy flow</a></li></ul></li><li><span class="tocitem">Manual</span><ul><li><input class="collapse-toggle" id="menuitem-4-1" type="checkbox"/><label class="tocitem" for="menuitem-4-1"><span class="docs-label">Setting up a problem</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../../meshes/">Meshes</a></li><li><a class="tocitem" href="../../function_spaces/">Function spaces</a></li><li><a class="tocitem" href="../../functions/">Functions</a></li><li><a class="tocitem" href="../../physics/">Physics</a></li><li><a class="tocitem" href="../../formulations/">Formulations</a></li><li><a class="tocitem" href="../../boundary_conditions/">Boundary conditions</a></li><li><a class="tocitem" href="../../initial_conditions/">Initial conditions</a></li><li><a class="tocitem" href="../../parameters/">Parameters</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-2" type="checkbox"/><label class="tocitem" for="menuitem-4-2"><span class="docs-label">Solving a problem</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../../assemblers/">Assemblers</a></li><li><a class="tocitem" href="../../solvers/">Solvers</a></li><li><a class="tocitem" href="../../post_processing/">Post-processing</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-3" type="checkbox"/><label class="tocitem" for="menuitem-4-3"><span class="docs-label">Parallelism</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../../gpus/">GPUs</a></li><li><a class="tocitem" href="../../mpi_parallelism/">MPI</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-4" type="checkbox"/><label class="tocitem" for="menuitem-4-4"><span class="docs-label">Building applications</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../../expressions/">Expressions</a></li><li><a class="tocitem" href="../../app_tools/">AppTools</a></li><li><a class="tocitem" href="../../parser/">Input files</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-5" type="checkbox"/><label class="tocitem" for="menuitem-4-5"><span class="docs-label">Data structures</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../../data_structures/">How data is organized</a></li><li><a class="tocitem" href="../../fields/">Fields</a></li><li><a class="tocitem" href="../../dof_manager/">DofManager</a></li><li><a class="tocitem" href="../../sparse_matrices/">Sparse matrices</a></li><li><a class="tocitem" href="../../utils/">Utilities</a></li></ul></li></ul></li><li><a class="tocitem" href="../../performance/">Performance</a></li><li><a class="tocitem" href="../../troubleshooting/">Troubleshooting</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Tutorials</a></li><li class="is-active"><a href>11 Mixed Poisson equation</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>11 Mixed Poisson equation</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/Cthonios/FiniteElementContainers.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/Cthonios/FiniteElementContainers.jl/blob/main/docs/src/tutorials/11_mixed_poisson_equation.md#" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Tutorial-11:-Mixed-Poisson-equation"><a class="docs-heading-anchor" href="#Tutorial-11:-Mixed-Poisson-equation">Tutorial 11: Mixed Poisson equation</a><a id="Tutorial-11:-Mixed-Poisson-equation-1"></a><a class="docs-heading-anchor-permalink" href="#Tutorial-11:-Mixed-Poisson-equation" title="Permalink"></a></h1><p>You will learn how to</p><ul><li>make the flux an unknown of its own, in an <code>HdivField</code>,</li><li>combine it with an <code>L2Field</code>, which is discontinuous between elements,</li><li>measure errors by assembling them over the domain,</li><li>write, read and plot fields that have no values at the nodes,</li><li>write <code>residual!</code> and <code>stiffness!</code> for several fields.</li></ul><p>It solves the problem of <a href="../1_poisson_equation/#Tutorial-1:-Poisson-equation">Tutorial 1</a> and uses the block kernels of <a href="../7_mixed_formulation/#Tutorial-7:-Mixed-formulation">Tutorial 7</a>. The last part builds on <a href="../6_in_place_kernels/#Tutorial-6:-In-place-kernels">Tutorial 6</a>.</p><h2 id="The-problem"><a class="docs-heading-anchor" href="#The-problem">The problem</a><a id="The-problem-1"></a><a class="docs-heading-anchor-permalink" href="#The-problem" title="Permalink"></a></h2><p>In Tutorial 1 the flux <span>$\boldsymbol{\sigma} = -\nabla u$</span> is only a by-product. It jumps between elements, so what flows out of one does not flow into the next. If the flux is what you are after, solve for it directly. Find <span>$\boldsymbol{\sigma}$</span> and <span>$u$</span> such that</p><p class="math-container">\[\begin{aligned}
+\boldsymbol{\sigma} + \nabla u &amp;= \mathbf{0} &amp;&amp; \text{in } \Omega = (0, 1)^2 \\
+\nabla\cdot\boldsymbol{\sigma} &amp;= f &amp;&amp; \text{in } \Omega \\
+u &amp;= 0 &amp;&amp; \text{on } \partial\Omega
+\end{aligned}
+\qquad\text{with}\qquad
+f = 2\pi^2\sin(2\pi x)\sin(2\pi y).\]</p><p>Multiply by the test functions <span>$\boldsymbol{\tau}$</span> and <span>$v$</span>, and integrate <span>$\boldsymbol{\tau}\cdot\nabla u$</span> by parts. The second equation gets a minus sign, which makes the system symmetric:</p><p class="math-container">\[\int_\Omega \boldsymbol{\tau}\cdot\boldsymbol{\sigma} - u\,\nabla\cdot\boldsymbol{\tau}\,\mathrm{d}\Omega
++ \int_{\partial\Omega} u\,\boldsymbol{\tau}\cdot\mathbf{n}\,\mathrm{d}\Gamma = 0, \qquad
+-\int_\Omega v\,(\nabla\cdot\boldsymbol{\sigma} - f)\,\mathrm{d}\Omega = 0.\]</p><p>The roles of the boundary conditions are swapped: a value of <span>$u$</span> is now a <code>NeumannBC</code> of the flux, and <span>$\boldsymbol{\sigma}\cdot\mathbf{n}$</span> would be a <code>DirichletBC</code>. With <span>$u = 0$</span> the boundary term vanishes, so this problem needs no boundary conditions at all.</p><p>No derivative of <span>$u$</span> is left, so <span>$u$</span> may jump between elements. The flux needs a divergence, which exists if its normal component is continuous.</p><h2 id="Defining-the-physics"><a class="docs-heading-anchor" href="#Defining-the-physics">Defining the physics</a><a id="Defining-the-physics-1"></a><a class="docs-heading-anchor-permalink" href="#Defining-the-physics" title="Permalink"></a></h2><p>Both unknowns are scalar functions, because the vectors are in the shape functions of the flux. That makes two fields.</p><pre><code class="language-julia hljs">using Exodus
+using FiniteElementContainers
+using Gmsh
+using LinearAlgebra
+using StaticArrays
+
+struct MixedPoisson{F &lt;: Function} &lt;: AbstractPhysics{2, 0, 0}
+    f::F
+end
+
+function interpolate_fields(interps_σ, interps_u, u_el)
+    σ_q = interps_σ.N&#39; * u_el[1]
+    div_σ_q = dot(interps_σ.divN_X, u_el[1])
+    u_q = dot(interps_u.N, u_el[2])
+    return σ_q, div_σ_q, u_q
+end</code></pre><p>Each row of <code>interps_σ.N</code> is a vector valued shape function, and <code>interps_σ.divN_X</code> has their divergences. The kernels follow the weak form:</p><pre><code class="language-julia hljs">function FiniteElementContainers.residual(
+    physics::MixedPoisson, interps, x_el, t, dt,
+    u_el, u_el_old, state_old_q, state_new_q, props_el
+)
+    interps_σ, interps_u = map(map_interpolants, interps, x_el)
+    σ_q, div_σ_q, u_q = interpolate_fields(interps_σ, interps_u, u_el)
+    JxW = interps_σ.JxW
+    R_σ = JxW * (interps_σ.N * σ_q - interps_σ.divN_X * u_q)
+    R_u = -JxW * (div_σ_q - physics.f(interps_σ.X_q, t)) * interps_u.N
+    return R_σ, R_u
+end
+
+function FiniteElementContainers.stiffness(
+    ::MixedPoisson, interps, x_el, t, dt,
+    u_el, u_el_old, state_old_q, state_new_q, props_el
+)
+    interps_σ, interps_u = map(map_interpolants, interps, x_el)
+    (; N, divN_X, JxW) = interps_σ
+    K_σσ = JxW * N * N&#39;
+    K_σu = -JxW * divN_X * interps_u.N&#39;
+    return (K_σσ, K_σu), (K_σu&#39;, zero(interps_u.N * interps_u.N&#39;))
+end</code></pre><h2 id="Choosing-the-elements"><a class="docs-heading-anchor" href="#Choosing-the-elements">Choosing the elements</a><a id="Choosing-the-elements-1"></a><a class="docs-heading-anchor-permalink" href="#Choosing-the-elements" title="Permalink"></a></h2><p>As in Tutorial 7, not every pair is stable. The simplest one that is has a flux of <code>RaviartThomas</code> elements and a constant <span>$u$</span> in each element, <code>p_degree = 0</code>. The dofs of the flux are the flows through the edges, one per edge.</p><pre><code class="language-julia hljs">function mixed_functions(mesh)
+    V_σ = FunctionSpace(mesh, HdivField, RaviartThomas)
+    V_u = FunctionSpace(mesh, L2Field, Lagrange; p_degree = 0)
+    return ScalarFunction(V_σ, &quot;sigma&quot;), ScalarFunction(V_u, &quot;u&quot;)
+end</code></pre><p>Unlike the elements of Tutorial 7, both fields use the same mesh.</p><h2 id="Solving"><a class="docs-heading-anchor" href="#Solving">Solving</a><a id="Solving-1"></a><a class="docs-heading-anchor-permalink" href="#Solving" title="Permalink"></a></h2><pre><code class="language-julia hljs">f(x, t) = 2 * π^2 * sin(2π * x[1]) * sin(2π * x[2])
+
+function solve(mesh; use_inplace_methods = false)
+    asm = BlockSparseMatrixAssembler(mixed_functions(mesh); use_inplace_methods = use_inplace_methods)
+    physics = MixedPoisson(f)
+    p = create_parameters(mesh, asm, physics, create_properties(physics))
+    integrator = QuasiStaticIntegrator(NewtonSolver(DirectLinearSolver(asm)))
+    evolve!(integrator, p)
+    @assert !integrator.failed[]
+    return asm, p, integrator.solution
+end
+
+mesh = UnstructuredMesh(&quot;square.geo&quot;)
+asm, p, Uu = solve(mesh)
+map(length, p.field) # edges, elements</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(2267, 1478)</code></pre><h2 id="Measuring-the-error"><a class="docs-heading-anchor" href="#Measuring-the-error">Measuring the error</a><a id="Measuring-the-error-1"></a><a class="docs-heading-anchor-permalink" href="#Measuring-the-error" title="Permalink"></a></h2><p>There are no nodal values to compare with the exact solution, so we integrate the squared error. <code>assemble_scalar!</code> accepts any function with the arguments of a kernel and stores its value at each quadrature point.</p><pre><code class="language-julia hljs">u_exact(x) = sin(2π * x[1]) * sin(2π * x[2]) / 4
+σ_exact(x) = -π / 2 * SVector{2, Float64}(
+    cos(2π * x[1]) * sin(2π * x[2]), sin(2π * x[1]) * cos(2π * x[2])
+)
+
+function squared_error_u(physics, interps, x_el, t, dt, u_el, args...)
+    interps_σ, interps_u = map(map_interpolants, interps, x_el)
+    _, _, u_q = interpolate_fields(interps_σ, interps_u, u_el)
+    return interps_σ.JxW * (u_q - u_exact(interps_σ.X_q))^2
+end
+
+function squared_error_σ(physics, interps, x_el, t, dt, u_el, args...)
+    interps_σ, interps_u = map(map_interpolants, interps, x_el)
+    σ_q, _, _ = interpolate_fields(interps_σ, interps_u, u_el)
+    return interps_σ.JxW * sum(abs2, σ_q - σ_exact(interps_σ.X_q))
+end
+
+function l2_norm(squared_error, asm, Uu, p)
+    assemble_scalar!(asm, squared_error, Uu, p)
+    return sqrt(sum(asm.scalar_quadrature_storage.data))
+end
+
+errors = map((16, 32, 64)) do n
+    asm_n, p_n, Uu_n = solve(StructuredMesh(&quot;tri&quot;, (0.0, 0.0), (1.0, 1.0), (n + 1, n + 1)))
+    (n = n, u = l2_norm(squared_error_u, asm_n, Uu_n, p_n), σ = l2_norm(squared_error_σ, asm_n, Uu_n, p_n))
+end
+errors</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">((n = 16, u = 0.016330496857296754, σ = 0.12580835272011875), (n = 32, u = 0.008177297882198615, σ = 0.06294399142875476), (n = 64, u = 0.0040901258027100105, σ = 0.03147688545603435))</code></pre><p>Both errors halve with the element size. For the linear elements of Tutorial 1 that is also true for the flux, while <span>$u$</span> itself converges faster there.</p><h2 id="Writing-and-reading-the-result"><a class="docs-heading-anchor" href="#Writing-and-reading-the-result">Writing and reading the result</a><a id="Writing-and-reading-the-result-1"></a><a class="docs-heading-anchor-permalink" href="#Writing-and-reading-the-result" title="Permalink"></a></h2><p>An Exodus file has values at nodes or in elements, not on edges. <code>write_field</code> therefore evaluates both fields at the quadrature points. It needs the function itself for that, not only its names:</p><pre><code class="language-julia hljs">σ, u = mixed_functions(mesh)
+pp = PostProcessor(mesh, &quot;mixed_poisson.e&quot;, σ, u)
+write_times(pp, 1, 0.0)
+write_field(pp, 1, σ, p.field[1])
+write_field(pp, 1, u, p.field[2])
+close(pp)
+pp.element_names</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">9-element Vector{String}:
+ &quot;sigma_x_1&quot;
+ &quot;sigma_x_2&quot;
+ &quot;sigma_x_3&quot;
+ &quot;sigma_y_1&quot;
+ &quot;sigma_y_2&quot;
+ &quot;sigma_y_3&quot;
+ &quot;u_1&quot;
+ &quot;u_2&quot;
+ &quot;u_3&quot;</code></pre><p>The number at the end is the quadrature point. The average over the points is a convenient value for plotting an element:</p><pre><code class="language-julia hljs">function element_average(exo, block, name)
+    points = filter(startswith(name * &quot;_&quot;), read_names(exo, ElementVariable))
+    return sum(read_values(exo, ElementVariable, 1, block, point) for point in points) / length(points)
+end
+
+exo = ExodusDatabase(&quot;mixed_poisson.e&quot;, &quot;r&quot;)
+u_el = element_average(exo, &quot;domain&quot;, &quot;u&quot;)
+σ_x = element_average(exo, &quot;domain&quot;, &quot;sigma_x&quot;)
+σ_y = element_average(exo, &quot;domain&quot;, &quot;sigma_y&quot;)
+close(exo)
+maximum(u_el), maximum(hypot.(σ_x, σ_y))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(0.24886816816575505, 1.5661248883715524)</code></pre><p>The exact maxima are <span>$1/4$</span> and <span>$\pi/2 \approx 1.571$</span>.</p><h2 id="Plotting"><a class="docs-heading-anchor" href="#Plotting">Plotting</a><a id="Plotting-1"></a><a class="docs-heading-anchor-permalink" href="#Plotting" title="Permalink"></a></h2><p>We plot the averages with <a href="https://docs.makie.org/stable/">CairoMakie</a>. The file <a href="https://github.com/Cthonios/FiniteElementContainers.jl/blob/main/docs/plotting.jl"><code>plotting.jl</code></a> has a few helper functions: <code>plot_elements!</code> colors each triangle by its value. For the arrows we need values between the elements, so <code>average_at_nodes</code> makes them continuous and <code>sample</code> interpolates them on a grid.</p><pre><code class="language-julia hljs">include(&quot;plotting.jl&quot;)
+
+fig = Figure(size = (1000, 420))
+ax_u = Axis(fig[1, 1]; title = &quot;u&quot;, xlabel = &quot;x&quot;, ylabel = &quot;y&quot;, aspect = DataAspect())
+plot_u = plot_elements!(ax_u, mesh, u_el; colormap = Reverse(:RdBu), colorrange = (-0.25, 0.25))
+Colorbar(fig[1, 2], plot_u)
+
+ax_σ = Axis(fig[1, 3]; title = &quot;flux |σ|&quot;, xlabel = &quot;x&quot;, ylabel = &quot;y&quot;, aspect = DataAspect())
+plot_σ = plot_elements!(ax_σ, mesh, hypot.(σ_x, σ_y); colorrange = (0, π / 2))
+Colorbar(fig[1, 4], plot_σ)
+
+xs = range(1 / 32, 31 / 32; length = 16)
+arrows = map(σ_i -&gt; sample(mesh, average_at_nodes(mesh, σ_i), xs, xs), (σ_x, σ_y))
+arrows2d!(
+    ax_σ, xs, xs, arrows...;
+    color = :white, lengthscale = 0.03, align = :center, shaftwidth = 1.5, tipwidth = 6, tiplength = 5
+)
+foreach(ax -&gt; limits!(ax, 0, 1, 0, 1), (ax_u, ax_σ))
+fig</code></pre><img src="b0963582.png" alt="Example block output" width="1000" height="420"/><p><em>The element averages. Left: <span>$u$</span>, which is constant in each element. Right: magnitude and direction of the flux.</em></p><p>The flux points from high to low values of <span>$u$</span>, i.e. from the sources, <span>$f &gt; 0$</span>, to the sinks.</p><p>In ParaView, open <code>mixed_poisson.e</code>, select the element variables, click <em>Apply</em>, and color by <code>u_1</code>. For arrows, combine the components with the filter <em>Calculator</em> on the cell data, <code>sigma_x_1*iHat + sigma_y_1*jHat</code>, and apply <em>Glyph</em>.</p><h2 id="In-place-kernels"><a class="docs-heading-anchor" href="#In-place-kernels">In-place kernels</a><a id="In-place-kernels-1"></a><a class="docs-heading-anchor-permalink" href="#In-place-kernels" title="Permalink"></a></h2><p>The kernels above are called once per quadrature point and return static arrays. As in Tutorial 6, <code>residual!</code> and <code>stiffness!</code> are called once per element instead, and add to the global arrays themselves. With several fields, all arguments that belong to a field are tuples again:</p><table><tr><th style="text-align: left">Argument</th><th style="text-align: left">With one field</th><th style="text-align: left">Here</th></tr><tr><td style="text-align: left"><code>R_el</code></td><td style="text-align: left">vector</td><td style="text-align: left"><code>(R_σ, R_u)</code></td></tr><tr><td style="text-align: left"><code>K_el</code></td><td style="text-align: left">matrix</td><td style="text-align: left"><code>((K_σσ, K_σu), (K_uσ, K_uu))</code></td></tr><tr><td style="text-align: left"><code>ref_fe</code>, <code>x_el</code>, <code>u_el</code></td><td style="text-align: left">one entry</td><td style="text-align: left">one entry per field</td></tr></table><p>Take the output apart first, then add to each part:</p><pre><code class="language-julia hljs">using ReferenceFiniteElements: num_cell_quadrature_points
+
+@inline function FiniteElementContainers.residual!(
+    R_el, physics::MixedPoisson, ref_fes, x_el, t, dt,
+    props_el, states, u_el, u_el_old
+)
+    R_σ, R_u = R_el
+    for q in 1:num_cell_quadrature_points(ref_fes[1])
+        interps_σ, interps_u = map((ref_fe, x) -&gt; map_interpolants(ref_fe, x, q), ref_fes, x_el)
+        σ_q, div_σ_q, u_q = interpolate_fields(interps_σ, interps_u, u_el)
+        JxW = interps_σ.JxW
+        R_σ += JxW * (interps_σ.N * σ_q - interps_σ.divN_X * u_q)
+        R_u -= JxW * (div_σ_q - physics.f(interps_σ.X_q, t)) * interps_u.N
+    end
+    return nothing
+end
+
+@inline function FiniteElementContainers.stiffness!(
+    K_el, ::MixedPoisson, ref_fes, x_el, t, dt,
+    props_el, states, u_el, u_el_old
+)
+    (K_σσ, K_σu), (K_uσ, _) = K_el
+    for q in 1:num_cell_quadrature_points(ref_fes[1])
+        interps_σ, interps_u = map((ref_fe, x) -&gt; map_interpolants(ref_fe, x, q), ref_fes, x_el)
+        (; N, divN_X, JxW) = interps_σ
+        K_σσ += JxW * N * N&#39;
+        K_σu -= JxW * divN_X * interps_u.N&#39;
+        K_uσ -= JxW * interps_u.N * divN_X&#39;
+    end
+    return nothing
+end</code></pre><ul><li>All fields have the same number of quadrature points, so one loop is enough.</li><li><span>$\mathbf{K}_{uu}$</span> is zero. The static kernel has to return a block of zeros, while here we just leave it alone.</li><li>The global dofs of the flux have a direction, and an element can see it reversed. The parts of <code>R_el</code> and <code>K_el</code> apply the signs when you add to them, so the kernels do not have to care.</li></ul><p>The assembler needs <code>use_inplace_methods = true</code>. <code>solve</code> passes it on, and the solver then calls the new kernels:</p><pre><code class="language-julia hljs">asm_inplace, p_inplace, Uu_inplace = solve(mesh; use_inplace_methods = true)
+maximum(abs, Uu_inplace - Uu)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">5.551115123125783e-17</code></pre><p>Both versions are worth having, because they test each other. Compare the matrices and the residuals for arbitrary unknowns, not only the solution:</p><pre><code class="language-julia hljs">Uu_test = sin.(eachindex(Uu))
+assemble_stiffness!(asm, stiffness, Uu_test, p)
+assemble_stiffness!(asm_inplace, stiffness!, Uu_test, p_inplace)
+assemble_vector!(asm, residual, Uu_test, p)
+assemble_vector!(asm_inplace, residual!, Uu_test, p_inplace)
+errors_inplace = (
+    norm(stiffness(asm) - stiffness(asm_inplace)) / norm(stiffness(asm)),
+    norm(residual(asm) - residual(asm_inplace)) / norm(residual(asm))
+)
+errors_inplace</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(0.0, 7.296458756294288e-17)</code></pre><p>The element matrices of this tutorial are only <span>$4 \times 4$</span>, so do not expect much of a difference in speed. In-place kernels pay off for larger elements, see <a href="../6_in_place_kernels/#Tutorial-6:-In-place-kernels">Tutorial 6</a>.</p><h2 id="Exercises"><a class="docs-heading-anchor" href="#Exercises">Exercises</a><a id="Exercises-1"></a><a class="docs-heading-anchor-permalink" href="#Exercises" title="Permalink"></a></h2><ul><li>Compare <span>$u$</span> with the exact solution at the centroids of the elements for several meshes. How fast does this error decrease?</li><li>Solve with <span>$u = x$</span> on the boundary and <span>$f = 0$</span>. Add <code>NeumannBC(&quot;sigma&quot;, (x, t) -&gt; SVector{1, Float64}(x[1]), &quot;boundary&quot;)</code>. The flux is constant and exact.</li><li>Write <code>residual!</code> and <code>stiffness!</code> for the hyperelastic problem of Tutorial 7.</li><li>Replace <code>&quot;tri&quot;</code> by <code>&quot;quad&quot;</code> in the convergence study. The kernels stay the same.</li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../10_navier_stokes_equations/">« 10 Navier-Stokes equations</a><a class="docs-footer-nextpage" href="../12_darcy_flow/">12 Darcy flow »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 29 December 2026 04:40">Tuesday 29 December 2026</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
