@@ -34,6 +34,25 @@ Boundary conditions and sources are written as [Expressions](@ref) in the input 
     Trimming is experimental in Julia and in this package. The application has to be written in a type-stable style, and some features are
     not supported. [Trimmed executables](@ref) lists what works and how.
 
+## Supported function spaces
+
+| Space | Field and polynomial | Continuous between elements | Elements | Degree |
+|:--|:--|:--|:--|:--|
+| ``H^1`` | `H1Field`, `Lagrange` | values | triangles, quadrilaterals, tetrahedra, hexahedra | 1, and 2 except for hexahedra |
+| ``L^2`` | `L2Field`, `Lagrange` | nothing | triangles, quadrilaterals, tetrahedra, hexahedra | 0 and 1, higher except for tetrahedra |
+| ``H(\mathrm{div})`` | `HdivField`, `RaviartThomas` | normal component | triangles, quadrilaterals, tetrahedra, hexahedra | lowest order, one dof per facet |
+| ``H(\mathrm{curl})`` | `HcurlField`, `NedelecFirstKind` | tangential component | triangles, quadrilaterals | lowest order, one dof per edge |
+
+- All spaces work with static and in-place kernels, on CPUs and GPUs, and with MPI.
+- All of them can be written to Exodus files, see [Post-processing](@ref). With MPI this is limited to ``H^1``.
+- Combine several of them with a `BlockSparseMatrixAssembler`, for example ``H(\mathrm{div})`` and ``L^2`` in [Tutorial 11](@ref "Tutorial 11: Mixed Poisson equation").
+- The degree of an ``H^1`` space is that of the mesh. The others use the vertices of the mesh only, so their elements have straight sides.
+- An ``L^2`` space of degree 2 or higher needs a larger `q_degree` than the default. Triangles go up to degree 3.
+- There are no integrals over the sides between elements yet, as discontinuous Galerkin methods need them.
+- [Trimmed executables](@ref) support ``H^1`` only.
+
+[Function spaces](@ref) shows how to create them, and [Boundary conditions](@ref) which conditions each one takes. An ``L^2`` space takes none.
+
 ## Comparison with other packages
 
 Julia has several good finite element packages. This table compares the closest ones, as of December 2026:
@@ -42,7 +61,7 @@ Julia has several good finite element packages. This table compares the closest 
 |:--|:--|:--|:--|:--|:--|
 | You write | kernels at a quadrature point | element routines and the assembly loop | the weak form | calls to ready-made operators, or your own element loop | the weak form, or calls to ready-made operators |
 | Ready-made solid mechanics | formulations, but no materials | no | no | linear and nonlinear, in add-on packages | linear, hyperelastic, shells, contact |
-| Function spaces | ``H^1`` | ``H^1``, ``L^2``, ``H(\mathrm{div})``, ``H(\mathrm{curl})`` | ``H^1``, ``L^2``, ``H(\mathrm{div})``, ``H(\mathrm{curl})`` | ``H^1`` | ``H^1`` |
+| Function spaces | ``H^1``, ``L^2``, ``H(\mathrm{div})``, ``H(\mathrm{curl})``, see [above](@ref "Supported function spaces") | ``H^1``, ``L^2``, ``H(\mathrm{div})``, ``H(\mathrm{curl})`` | ``H^1``, ``L^2``, ``H(\mathrm{div})``, ``H(\mathrm{curl})`` | ``H^1`` | ``H^1`` |
 | Adaptive refinement | no | yes | yes | no | no |
 | GPUs | AMD and NVIDIA | experimental | not in the main package | no | no |
 | MPI | through PartitionedArrays, early | [FerriteDistributed](https://github.com/Ferrite-FEM/FerriteDistributed.jl), experimental | [GridapDistributed](https://github.com/gridap/GridapDistributed.jl) | not in the main package | no |
@@ -55,11 +74,11 @@ Julia has several good finite element packages. This table compares the closest 
 **Use this package if** you work on solid mechanics with several materials, want to run your own kernels on GPUs, use Exodus meshes, or
 want to ship a compiled application.
 
-**Use Ferrite.jl if** you want full control over the assembly loop, or need adaptive refinement or ``H(\mathrm{div})`` and ``H(\mathrm{curl})``
-elements.
+**Use Ferrite.jl if** you want full control over the assembly loop, or need adaptive refinement, or ``H(\mathrm{curl})`` elements in 3D
+or of second order.
 
-**Use Gridap.jl if** you want to go from a weak form to a solution with little code, or need mixed methods or large MPI
-runs. Its ecosystem also covers embedded methods and topology optimization.
+**Use Gridap.jl if** you want to go from a weak form to a solution with little code, or need mixed methods of
+higher order or large MPI runs. Its ecosystem also covers embedded methods and topology optimization.
 
 **Use FinEtools.jl if** you want a mature toolkit with ready-made packages for stress analysis, heat conduction, acoustics, or beams and
 shells.
@@ -100,6 +119,8 @@ Exodus meshes (`.g`, `.e`, `.exo`) work out of the box.
 - Solving for several fields with different elements? See [Tutorial 7](@ref "Tutorial 7: Mixed formulation").
 - Interested in fluids? See [Tutorial 9](@ref "Tutorial 9: Stokes flow with an iterative solver") and
   [Tutorial 10](@ref "Tutorial 10: Navier-Stokes equations").
+- Need accurate fluxes, for example in porous media? See [Tutorial 11](@ref "Tutorial 11: Mixed Poisson equation") and
+  [Tutorial 12](@ref "Tutorial 12: Darcy flow").
 - Have an error you don't understand? See [Troubleshooting](@ref).
 - Writing your own equations? See [Physics](@ref) for the kernel interface and
   [Boundary conditions](@ref) for the sign conventions.

@@ -12,12 +12,13 @@ mesh = StructuredMesh("quad", (0.0, 0.0), (1.0, 1.0), (5, 5))
 V = FunctionSpace(mesh, H1Field, Lagrange)
 ```
 
-The second argument is the type of field and the third the type of polynomial. Only
-`H1Field` with `Lagrange` is fully supported for now.
+The second argument is the type of field and the third the type of polynomial. The home page has a
+[table](@ref "Supported function spaces") of the combinations and elements that are supported.
 
-Vector fields with continuous normal components (`HdivField` with `RaviartThomas`) are supported at
-the lowest order on meshes of triangles, quadrilaterals, tetrahedra and hexahedra, and those with
-continuous tangential components (`HcurlField` with `NedelecFirstKind`) on 2D meshes:
+- `H1Field` with `Lagrange` is continuous, with dofs at the nodes of the mesh.
+- `L2Field` with `Lagrange` is discontinuous between elements. Choose the degree with `p_degree`, which can be 0.
+- `HdivField` with `RaviartThomas` has vectors with continuous normal components and one dof per facet.
+- `HcurlField` with `NedelecFirstKind` has vectors with continuous tangential components and one dof per edge, on 2D meshes:
 
 ```@example fspace
 V_curl = FunctionSpace(mesh, HcurlField, NedelecFirstKind)
@@ -35,8 +36,8 @@ V = FunctionSpace(mesh, H1Field, Lagrange; q_degree = 3)
 FiniteElementContainers.block_quadrature_size(V, 1) # quadrature points, elements
 ```
 
-The polynomial degree has to match the number of nodes per element in the mesh. Setting `p_degree`
-does not add nodes to the mesh.
+For an `H1Field` the polynomial degree has to match the number of nodes per element in the mesh. Setting `p_degree`
+does not add nodes to the mesh. For an `L2Field` it is independent of the mesh, but from degree 2 on you also need a larger `q_degree`.
 
 ## Coloring
 
