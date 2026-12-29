@@ -17,7 +17,6 @@ Tensors = "48a634ad-e948-5137-8d70-aa71f2a747f4"
 
 [sources]
 FiniteElementContainers = {path = ".."}
-ReferenceFiniteElements = {path = "../../ReferenceFiniteElements.jl"}
 
 [compat]
 CairoMakie = "0.15"
