@@ -100,7 +100,7 @@ Declare the variables of `u`. Call `finalize_setup!` after the last one. The var
 """
 add_function!(pp::PostProcessor, u::AbstractFunction) = _add_names!(pp, function_space(u), names(u))
 
-function _add_names!(pp, ::FunctionSpace{B, H1Field}, names) where B
+function _add_names!(pp, ::FunctionSpace{H1Field}, names)
   append!(pp.nodal_names, names)
   return nothing
 end
@@ -114,10 +114,10 @@ function _add_names!(pp, fspace::FunctionSpace, names)
   return nothing
 end
 
-_component_names(::FunctionSpace{B, L2Field}, names) where B = names
-function _component_names(fspace::FunctionSpace{B, FT}, names) where {B, FT <: HcurlOrHdivField}
-  exts = ("_x", "_y", "_z")[1:size(fspace.coords, 1)]
-  return [name * ext for name in names for ext in exts]
+_component_names(::FunctionSpace{L2Field}, names) = names
+function _component_names(fspace::FunctionSpace{FT}, names) where FT <: HcurlOrHdivField
+  exts = ("_x", "_y", "_z")
+  return [name * exts[d] for name in names for d in 1:size(fspace.coords, 1)]
 end
 
 """
@@ -227,7 +227,7 @@ function write_field(
   end
   component_names = _component_names(fspace, names(u))
   for (b, block_name) in enumerate(block_names(fspace))
-    vals = _quadrature_values(block_reference_element(fspace, b), fspace, field, b)
+    vals = block_reference_element(ref_fe -> _quadrature_values(ref_fe, fspace, field, b), fspace, b)
     for (n, name) in enumerate(component_names)
       write_field(pp, time_index, block_name, name, vals[n, :, :])
     end
@@ -236,7 +236,7 @@ function write_field(
 end
 
 # components × quadrature points × elements of block b
-function _quadrature_values(ref_fe::ReferenceFE, fspace, field, b::Int)
+function _quadrature_values(ref_fe::TypedReferenceFE, fspace, field, b::Int)
   nq, ne = block_quadrature_size(fspace, b)
   nc = length(_component_names(fspace, ntuple(_ -> "", num_fields(field))))
   vals = Array{eltype(field), 3}(undef, nc, nq, ne)

@@ -10,11 +10,7 @@ function assemble_scalar_enzyme_safe!(
   U = p.field
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
-  for (b, (
-    block_physics, ref_fe
-  )) in enumerate(zip(
-    values(p.physics), values(fspace.ref_fes)
-  ))
+  foreach_block(fspace, p) do block_physics, ref_fe, b
     _assemble_scalar_block_enzyme_safe!(
       KA.CPU(),
       block_view(storage, b),
@@ -37,7 +33,7 @@ function _assemble_scalar_block_enzyme_safe!(
   physics::AbstractPhysics,
   t::T, dt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  fspace, ref_fe::ReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
+  fspace, ref_fe::TypedReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
   return_type::R
 ) where {
   T        <: Number,
@@ -91,11 +87,7 @@ function assemble_vector_enzyme_safe!(
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
   # return_type = AssembledVector()
-  for (b, (
-    block_physics, ref_fe
-  )) in enumerate(zip(
-    values(p.physics), values(fspace.ref_fes)
-  ))
+  foreach_block(fspace, p) do block_physics, ref_fe, b
     _assemble_vector_block_enzyme_safe!(
       KA.CPU(),
       storage,
@@ -127,7 +119,7 @@ function _assemble_vector_block_enzyme_safe!(
   physics::AbstractPhysics,
   t::T, dt::T,
   props::PropertyField, state_old::StateVariableField, state_new::StateVariableField,
-  fspace, ref_fe::ReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
+  fspace, ref_fe::TypedReferenceFE, X::AbstractField, U::Solution, U_old::Solution, 
 ) where {
   T        <: Number,
   Solution <: AbstractField
@@ -165,7 +157,7 @@ end
 #   field,
 #   conns::Conn, coffset::Int,
 #   func::Function,
-#   physics::AbstractPhysics, ref_fe::ReferenceFE,
+#   physics::AbstractPhysics, ref_fe::TypedReferenceFE,
 #   X::AbstractField, t::T, dt::T,
 #   U::Solution, U_old::Solution, 
 #   state_old::S, state_new::S, props::AbstractArray,

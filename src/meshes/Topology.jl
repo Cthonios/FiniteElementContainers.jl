@@ -42,16 +42,16 @@ struct MeshTopology{I <: Integer}
 end
 
 function MeshTopology(mesh::AbstractMesh)
-    elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
-    dims = unique(map(ReferenceFiniteElements.dimension, elements))
+    types = map(name -> mesh.element_types[name], block_names(mesh))
+    dims = unique(map(type -> _topology_element(ReferenceFiniteElements.dimension, type), types))
     length(dims) == 1 || throw(ArgumentError(
-        "MeshTopology requires blocks of the same dimension but got dimensions $dims"
+        "MeshTopology requires blocks of the same dimension but got dimensions $(join(dims, ", "))"
     ))
 
     conns = block_conns(mesh)
-    edges = _mesh_entities(conns, map(edge_vertices, elements), mesh.node_id_map)
+    edges = _mesh_entities(conns, map(type -> _topology_element(edge_vertices, type), types), mesh.node_id_map)
     facets = only(dims) == 2 ? edges :
-        _mesh_entities(conns, map(face_vertices, elements), mesh.node_id_map)
+        _mesh_entities(conns, map(type -> _topology_element(face_vertices, type), types), mesh.node_id_map)
     return MeshTopology(edges, facets, _entity_to_elem(facets))
 end
 
@@ -64,11 +64,23 @@ exclude them.
 boundary_facets(topology::MeshTopology) = findall(x -> length(x) == 1, topology.facet_to_elem)
 
 # only the vertices matter here so linear elements represent all orders
-function _topology_element(type::String)
-    haskey(elem_type_map, uppercase(type)) || throw(ArgumentError(
-        "MeshTopology does not support the element type $type"
-    ))
-    return elem_type_map[uppercase(type)]{Lagrange, 1}()
+const _topology_elements = (Quad{Lagrange, 1}(), Tri{Lagrange, 1}(), Hex{Lagrange, 1}(), Tet{Lagrange, 1}())
+
+# Calls f with the element of a type, which is known to the compiler
+function _topology_element(f::F, type::String, elements::Tuple = _topology_elements) where F
+    if get(elem_type_map, uppercase(type), nothing) === Base.typename(typeof(first(elements))).wrapper
+        return f(first(elements))
+    end
+    return _topology_element(f, type, Base.tail(elements))
+end
+_topology_element(f::F, type::String, ::Tuple{}) where F =
+    throw(ArgumentError("MeshTopology does not support the element type $type"))
+
+# the vertices come first in every element type
+function _vertex_connectivity(mesh::AbstractMesh)
+    return Connectivity(map(block_conns(mesh), block_names(mesh)) do conn, name
+        conn[1:_topology_element(num_vertices_per_cell, mesh.element_types[name]), :]
+    end)
 end
 
 # positions of the vertices in the direction of the entity and the orientation
@@ -88,7 +100,13 @@ function _mesh_entities(
     # triangles are padded with a zero
     ids = Dict{NTuple{4, I}, I}()
     for (conn, verts) in zip(conns, local_vertices)
-        _add_block_entities!(entities, ids, conn, verts, node_ids, Val(size(verts, 1)))
+        if size(verts, 1) == 2
+            _add_block_entities!(entities, ids, conn, verts, node_ids, Val(2))
+        elseif size(verts, 1) == 3
+            _add_block_entities!(entities, ids, conn, verts, node_ids, Val(3))
+        else
+            _add_block_entities!(entities, ids, conn, verts, node_ids, Val(4))
+        end
     end
     return entities
 end

@@ -10,17 +10,17 @@ KA.get_backend(asm::AbstractAssembler) = KA.get_backend(asm.dof)
 
 # The kernels run on one field or, for block assemblers, on a tuple of fields.
 const FieldOrFields = Union{AbstractField, Tuple{AbstractField, Vararg{AbstractField}}}
-const RefFEOrRefFEs = Union{ReferenceFE, Tuple{ReferenceFE, Vararg{ReferenceFE}}}
+const RefFEOrRefFEs = Union{AbstractReferenceFE, Tuple{AbstractReferenceFE, Vararg{AbstractReferenceFE}}}
 
 # The connectivities that the element loop of block b reads: the dofs, the nodes of the
 # geometry (nothing if they are the dofs) and the signs of the dofs (nothing if the dofs
 # have no direction), each as its data and the offset of the block. They are taken once
 # per block, so which gathers and scatters an element uses is fixed by their types.
 _element_connectivities(fspace::FunctionSpace, b::Int) = _block_data(fspace.dof_conns, b), nothing, nothing
-function _element_connectivities(fspace::FunctionSpace{B, L2Field}, b::Int) where B
+function _element_connectivities(fspace::FunctionSpace{L2Field}, b::Int)
   return _block_data(fspace.dof_conns, b), _block_data(fspace.elem_conns, b), nothing
 end
-function _element_connectivities(fspace::FunctionSpace{B, FT}, b::Int) where {B, FT <: HcurlOrHdivField}
+function _element_connectivities(fspace::FunctionSpace{FT}, b::Int) where FT <: HcurlOrHdivField
   return _block_data(fspace.dof_conns, b), _block_data(fspace.elem_conns, b), _block_data(fspace.dof_signs, b)
 end
 # the field of block b that the element loop adds to
@@ -35,10 +35,10 @@ _synchronize_color(::NoColoring, backend) = nothing
 
 _block_data(conns::Connectivity, b::Int) = get_data(conns), block_offset(conns, b)
 
-foreach_element(f, fspace::FunctionSpace, b::Int; kwargs...) = foreach_element(f, fspace.dof_conns, b; kwargs...)
+foreach_element(f::F, fspace::FunctionSpace, b::Int; kwargs...) where F = foreach_element(f, fspace.dof_conns, b; kwargs...)
 
 # the dofs, nodes and signs of element e
-@inline function _element_connectivity(ref_fe::ReferenceFE, dofs, nodes, signs, e::Int)
+@inline function _element_connectivity(ref_fe::AbstractReferenceFE, dofs, nodes, signs, e::Int)
   N = Val(ReferenceFiniteElements.num_cell_dofs(ref_fe))
   dofs_e = _element_entries(dofs, N, e)
   return dofs_e, _element_nodes(ref_fe, nodes, dofs_e, e), _element_entries(signs, N, e)
@@ -71,7 +71,9 @@ end
 end
 
 @inline _element_matvec(K_el, v_el) = K_el * v_el
-@inline _num_quadrature_points(ref_fe) = num_cell_quadrature_points(ref_fe)
+# max tells the compiler that loops over the points run at least once, which avoids copies of the
+# element quantities
+@inline _num_quadrature_points(ref_fe) = max(1, num_cell_quadrature_points(ref_fe))
 
 # number of rows of the assembled system
 _num_system_dofs(dof::DofManager) = _is_condensed(dof) ? length(dof) : length(dof.unknown_dofs)
@@ -200,18 +202,8 @@ end
 """
 $(TYPEDSIGNATURES)
 """
-@inline function _cell_interpolants(ref_fe::R, q::Int) where R <: ReferenceFE
-  return @inbounds ref_fe.cell_interps[q]
-end
-
-"""
-$(TYPEDSIGNATURES)
-Cell interpolants of quadrature point ```q``` of ```ref_fe``` mapped to the
-element with nodal coordinates ```X_el```, for the quadrature loops of the
-in-place kernels.
-"""
-@inline function map_interpolants(ref_fe::R, X_el, q::Int) where R <: ReferenceFE
-  return map_interpolants(_cell_interpolants(ref_fe, q), X_el)
+@inline function _cell_interpolants(ref_fe::R, q::Int) where R <: AbstractReferenceFE
+  return @inbounds cell_interpolants(ref_fe, q)
 end
 
 """
@@ -473,8 +465,8 @@ end
 """
 $(TYPEDSIGNATURES)
 """
-function _surface_interpolants(ref_fe::R, q::Int, side::Int) where R <: ReferenceFE
-  return @inbounds ref_fe.surf_interps[q, side]
+function _surface_interpolants(ref_fe::R, q::Int, side::Int) where R <: AbstractReferenceFE
+  return @inbounds surface_interpolants(ref_fe, q, side)
 end
 
 # sort of public API
@@ -596,7 +588,7 @@ end
 
 function _assemble_block!(
   field,
-  func::Function,
+  func::F,
   b::Int, # block index
   physics::AbstractPhysics, #ref_fe::ReferenceFE,
   t::T, dt::T,
@@ -606,6 +598,7 @@ function _assemble_block!(
   return_type::R;
   gpu_block_size = 256
 ) where {
+  F        <: Function,
   T        <: Number,
   Solution <: FieldOrFields,
   R        <: AssembledReturnType
@@ -626,7 +619,7 @@ end
 
 function _assemble_block!(
   field,
-  func!::Function,
+  func!::F,
   b::Int, # block index
   physics::AbstractPhysics,
   t::T, Δt::T,
@@ -635,6 +628,7 @@ function _assemble_block!(
   X::FieldOrFields, U::Solution, U_old::Solution;
   gpu_block_size = 256
 ) where {
+  F        <: Function,
   T        <: Number,
   Solution <: FieldOrFields
 }

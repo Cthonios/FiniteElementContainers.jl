@@ -20,7 +20,7 @@ end
 
 for kernel in (:residual, :stiffness, :mass)
   @eval @inline function FiniteElementContainers.$kernel(
-    physics::ElementWise, ref_fe::ReferenceFE, x_el, t, dt, u_el, u_el_old, states::ElementState, props_el
+    physics::ElementWise, ref_fe::TypedReferenceFE, x_el, t, dt, u_el, u_el_old, states::ElementState, props_el
   )
     return sum_qps(FiniteElementContainers.$kernel, physics, ref_fe, x_el, t, dt, u_el, u_el_old, states, props_el)
   end
@@ -28,7 +28,7 @@ end
 
 # the energy is stored per quadrature point: one entry each
 @inline function FiniteElementContainers.energy(
-  physics::ElementWise, ref_fe::ReferenceFE, x_el, t, dt, u_el, u_el_old, states::ElementState, props_el
+  physics::ElementWise, ref_fe::TypedReferenceFE, x_el, t, dt, u_el, u_el_old, states::ElementState, props_el
 )
   return Tuple(begin
     so, sn = FEC.state_variables(states, q)
@@ -37,7 +37,7 @@ end
 end
 
 @inline function FiniteElementContainers.stiffness_action(
-  physics::ElementWise, ref_fe::ReferenceFE, x_el, t, dt, u_el, u_el_old, v_el, states::ElementState, props_el
+  physics::ElementWise, ref_fe::TypedReferenceFE, x_el, t, dt, u_el, u_el_old, v_el, states::ElementState, props_el
 )
   return mapreduce(+, 1:num_cell_quadrature_points(ref_fe)) do q
     so, sn = FEC.state_variables(states, q)

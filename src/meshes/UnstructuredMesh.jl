@@ -155,7 +155,7 @@ The mesh with the same elements as the quadratic `mesh` but only their vertices 
 meshes number their elements the same way, as needed for the fields of a
 [`BlockSparseMatrixAssembler`](@ref), e.g. the pressure of a Taylor-Hood element.
 """
-function linear_mesh(mesh::UnstructuredMesh)
+function linear_mesh(mesh::UnstructuredMesh{M, ND, RT, IT}) where {M, ND, RT, IT}
   el_types, el_conns = empty(mesh.element_types), empty(mesh.element_conns)
   for name in block_names(mesh)
     type = uppercase(mesh.element_types[name])
@@ -166,7 +166,9 @@ function linear_mesh(mesh::UnstructuredMesh)
     el_conns[name] = mesh.element_conns[name][1:n_vertices, :]
   end
 
-  nodes = sort!(unique(mapreduce(vec, vcat, values(el_conns))))
+  nodes = IT[]
+  foreach(conn -> append!(nodes, conn), values(el_conns))
+  unique!(sort!(nodes))
   new_ids = zeros(eltype(mesh.node_id_map), size(mesh.nodal_coords, 2))
   new_ids[nodes] .= eachindex(nodes)
   map!(conn -> new_ids[conn], values(el_conns))
@@ -183,7 +185,7 @@ function linear_mesh(mesh::UnstructuredMesh)
 
   return UnstructuredMesh(
     nothing,
-    H1Field(mesh.nodal_coords[:, nodes]),
+    H1Field{RT, Vector{RT}, ND}(vec(mesh.nodal_coords[:, nodes])),
     mesh.element_block_names, mesh.element_block_names_map,
     el_types, el_conns,
     mesh.element_id_map, mesh.element_id_maps,

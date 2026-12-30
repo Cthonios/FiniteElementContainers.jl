@@ -79,17 +79,27 @@ function BlockSparseMatrixAssembler(
     sparse_matrix_type::Symbol = :csc,
     use_inplace_methods::Bool = false
 )
+    return BlockSparseMatrixAssembler{
+        _sym_to_sparse_matrix_type(sparse_matrix_type), use_inplace_methods
+    }(dofs)
+end
+
+"""
+$(TYPEDSIGNATURES)
+Type stable, which executables built with `--trim` need. `SparseMatrixType` is e.g. `CSCMatrix()`.
+"""
+function BlockSparseMatrixAssembler{SparseMatrixType, UseInPlaceMethods}(
+    dofs::DofManagers
+) where {SparseMatrixType, UseInPlaceMethods}
     _check_compatible_fields(dofs)
     dofs = _share_coloring(dofs)
     field_assemblers = map(dofs) do dof
-        SparseMatrixAssembler(dof; use_inplace_methods = use_inplace_methods, matrix_free = true)
+        SparseMatrixAssembler{SparseMatrixType, UseInPlaceMethods, false}(dof; matrix_free = true)
     end
     matrix_pattern = _unbuilt_matrix_pattern(dofs)
-    return BlockSparseMatrixAssembler{
-        _sym_to_sparse_matrix_type(sparse_matrix_type), use_inplace_methods
-    }(
+    return BlockSparseMatrixAssembler{SparseMatrixType, UseInPlaceMethods}(
         field_assemblers, matrix_pattern,
-        mapreduce(x -> x.constraint_storage, vcat, field_assemblers), zeros(0),
+        vcat(map(x -> x.constraint_storage, field_assemblers)...), zeros(0),
         create_unknowns(dofs), zeros(matrix_pattern.max_entries[1]), create_unknowns(dofs)
     )
 end
@@ -167,7 +177,7 @@ function _check_compatible_fields(dofs::DofManagers)
     fspaces = map(function_space, dofs)
     all(dof -> _is_condensed(dof) == _is_condensed(first(dofs)), dofs) ||
         _incompatible_block_fields("Either all or none of the fields can be condensed.")
-    for fspace in Base.tail(fspaces)
+    _foreach_field(Base.tail(fspaces)) do fspace
         block_names(fspace) == block_names(first(fspaces)) ||
             _incompatible_block_fields("The function spaces have different element blocks.")
         block_quadrature_sizes(fspace) == block_quadrature_sizes(first(fspaces)) ||
@@ -203,9 +213,10 @@ function _share_coloring(dofs::DofManagers)
     fspaces = map(function_space, dofs)
     coloring = first(fspaces).elem_colors
     (coloring isa NoColoring || all(V -> validate_coloring(V.dof_conns, coloring), fspaces)) && return dofs
-    offsets = (0, cumsum(map(num_entities, fspaces))...)
+    lengths = map(num_entities, fspaces)
+    offsets = cumsum(lengths) .- lengths
     conns = map(1:num_blocks(first(fspaces))) do b
-        reduce(vcat, map((V, offset) -> connectivity(V, b) .+ offset, fspaces, offsets[1:end - 1]))
+        vcat(map((V, offset) -> connectivity(V, b) .+ offset, fspaces, offsets)...)
     end
     return (_with_coloring(first(dofs), DofColoring(Connectivity(conns))), Base.tail(dofs)...)
 end
@@ -213,10 +224,15 @@ end
 function _with_coloring(dof::DofManager{Condensed}, coloring::AbstractColoring) where Condensed
     (; var) = dof
     V = var.fspace
-    fields = map(name -> name === :elem_colors ? coloring : getfield(V, name), fieldnames(typeof(V)))
-    fspace = FunctionSpace{_is_juliac_safe(V), _field_type(V)}(fields...)
-    ids = map(name -> getfield(dof, name), Base.front(fieldnames(typeof(dof))))
-    return DofManager{Condensed}(ids..., typeof(var)(fspace, names(var)))
+    fspace = FunctionSpace{_field_type(V)}(
+        V.block_names, V.coords, V.dof_conns, V.dof_signs, coloring, V.elem_conns,
+        V.elem_id_maps, V.node_id_map, V.ref_fes, V.elements
+    )
+    return DofManager{Condensed}(
+        dof.dirichlet_dofs, dof.dof_to_unknown,
+        dof.periodic_side_a_dofs, dof.periodic_side_b_dofs, dof.periodic_side_b_to_side_a_unknown,
+        dof.unknown_dofs, typeof(var)(fspace, names(var))
+    )
 end
 
 #######################################################################
@@ -240,8 +256,8 @@ end
 function _unbuilt_matrix_pattern(dofs::DofManagers)
     block_start_indices = Int[]
     n_entries = 0
-    for dof_1 in dofs, dof_2 in dofs
-        starts, n = _setup_block_sizes(dof_1, dof_2)
+    sizes = map(dof_1 -> map(dof_2 -> _setup_block_sizes(dof_1, dof_2), dofs), dofs)
+    for row in sizes, (starts, n) in row
         append!(block_start_indices, starts .+ n_entries)
         n_entries += n
     end
@@ -266,11 +282,11 @@ end
 
 function _build_matrix_pattern!(pattern::SparseMatrixPattern, dofs::DofManagers)
     ranges = _field_ranges(dofs)
-    pairs = [(i, j) for i in eachindex(dofs) for j in eachindex(dofs)]
-    pair_patterns = [_pair_pattern(dofs[i], dofs[j]) for (i, j) in pairs]
-    _resize_pattern!(pattern, sum(num_entries, pair_patterns), _num_system_dofs(dofs))
+    pair_patterns = map(dof_1 -> map(dof_2 -> _pair_pattern(dof_1, dof_2), dofs), dofs)
+    _resize_pattern!(pattern, sum(row -> sum(num_entries, row), pair_patterns), _num_system_dofs(dofs))
     n, storage_offset = 0, 0
-    for ((i, j), pair_pattern) in zip(pairs, pair_patterns)
+    for i in eachindex(dofs), j in eachindex(dofs)
+        pair_pattern = pair_patterns[i][j]
         ids = (n + 1):(n + num_entries(pair_pattern))
         pattern.Is[ids] .= pair_pattern.Is .+ (first(ranges[i]) - 1)
         pattern.Js[ids] .= pair_pattern.Js .+ (first(ranges[j]) - 1)
@@ -295,7 +311,7 @@ $(TYPEDSIGNATURES)
 """
 function update_dofs!(assembler::BlockSparseMatrixAssembler, dirichlet_bcs::Tuple, periodic_bcs::Tuple)
     @assert length(dirichlet_bcs) == length(periodic_bcs) == length(assembler.dof)
-    foreach(update_dofs!, assembler.field_assemblers, dirichlet_bcs, periodic_bcs)
+    _foreach_field(update_dofs!, assembler.field_assemblers, dirichlet_bcs, periodic_bcs)
     _update_system!(assembler)
     return nothing
 end
@@ -305,7 +321,7 @@ function _update_system!(assembler::BlockSparseMatrixAssembler)
     pattern = getfield(assembler, :matrix_pattern)
     pattern isa CompressedMatrixPattern && _update_dofs!(pattern)
     if _is_condensed(assembler.dof)
-        for (ids, field_assembler) in zip(_field_ranges(assembler.dof), assembler.field_assemblers)
+        _foreach_field(_field_ranges(assembler.dof), assembler.field_assemblers) do ids, field_assembler
             assembler.constraint_storage[ids] .= field_assembler.constraint_storage
         end
     else
@@ -318,17 +334,17 @@ function _update_system!(assembler::BlockSparseMatrixAssembler)
 end
 
 function assemble_vector_source!(assembler::AbstractBlockAssembler, Uu, p)
-    foreach(assemble_vector_source!, assembler.field_assemblers, _field_views(Uu, assembler.dof), p.field_parameters)
+    _foreach_field(assemble_vector_source!, assembler.field_assemblers, _field_views(Uu, assembler.dof), p.field_parameters)
     return nothing
 end
 
 function assemble_vector_neumann_bc!(assembler::AbstractBlockAssembler, Uu, p)
-    foreach(assemble_vector_neumann_bc!, assembler.field_assemblers, _field_views(Uu, assembler.dof), p.field_parameters)
+    _foreach_field(assemble_vector_neumann_bc!, assembler.field_assemblers, _field_views(Uu, assembler.dof), p.field_parameters)
     return nothing
 end
 
 function assemble_vector_robin_bc!(assembler::AbstractBlockAssembler, Uu, p)
-    foreach(assemble_vector_robin_bc!, assembler.field_assemblers, _field_views(Uu, assembler.dof), p.field_parameters)
+    _foreach_field(assemble_vector_robin_bc!, assembler.field_assemblers, _field_views(Uu, assembler.dof), p.field_parameters)
     return nothing
 end
 
@@ -337,7 +353,8 @@ function assemble_matrix_robin_bc!(assembler::AbstractBlockAssembler, Uu, p)
     all(x -> length(x.robin_bcs) == 0, p.field_parameters) && return nothing
     _update_for_assembly!(p, assembler.dof, Uu)
     pattern, N = assembler.matrix_pattern, length(assembler.dof)
-    for (i, field_assembler, p_i) in zip(1:N, assembler.field_assemblers, p.field_parameters)
+    ids = ntuple(identity, Val(N))
+    _foreach_field(ids, assembler.field_assemblers, p.field_parameters) do i, field_assembler, p_i
         update_bc_values!(p_i.robin_bcs, field_assembler, coordinates(p_i), current_time(p), p_i.field)
         _assemble_matrix_weakly_enforced_bc!(
             assembler.stiffness_storage, pattern, field_assembler.dof,
@@ -347,7 +364,7 @@ function assemble_matrix_robin_bc!(assembler::AbstractBlockAssembler, Uu, p)
     return nothing
 end
 
-update_field_bcs!(U::BlockField, bcs::Tuple) = foreach(update_field_bcs!, U.fields, bcs)
+update_field_bcs!(U::BlockField, bcs::Tuple) = _foreach_field(update_field_bcs!, U.fields, bcs)
 
 #######################################################################
 # Assembled quantities
@@ -358,7 +375,7 @@ for (f, storage) in (
     (:lumped_mass, :residual_unknowns)
 )
     @eval function $f(asm::AbstractBlockAssembler)
-        foreach(_field_views(asm.$storage, asm.dof), asm.field_assemblers) do dst, field_assembler
+        _foreach_field(_field_views(asm.$storage, asm.dof), asm.field_assemblers) do dst, field_assembler
             copyto!(dst, $f(field_assembler))
         end
         return asm.$storage
@@ -367,7 +384,7 @@ end
 
 function hvp(asm::AbstractBlockAssembler, v)
     dst = asm.stiffness_action_unknowns
-    foreach(_field_views(dst, asm.dof), asm.field_assemblers, _field_views(v, asm.dof)) do dst_i, field_assembler, v_i
+    _foreach_field(_field_views(dst, asm.dof), asm.field_assemblers, _field_views(v, asm.dof)) do dst_i, field_assembler, v_i
         copyto!(dst_i, hvp(field_assembler, v_i))
     end
     return dst
@@ -385,7 +402,7 @@ end
 # Methods of the element level helpers for a tuple of fields
 #######################################################################
 const FunctionSpaces = Tuple{FunctionSpace, Vararg{FunctionSpace}}
-const ReferenceFEs = Tuple{ReferenceFE, Vararg{ReferenceFE}}
+const ReferenceFEs = Tuple{AbstractReferenceFE, Vararg{AbstractReferenceFE}}
 
 num_colors(fspaces::FunctionSpaces) = num_colors(first(fspaces))
 _synchronize_color(fspaces::FunctionSpaces, backend) = _synchronize_color(first(fspaces), backend)
@@ -420,7 +437,7 @@ end
     return map((K_i, s_i) -> map((K_ij, s_j) -> _signed(K_ij, s_i, s_j), K_i, signs), K_el, signs)
 end
 
-@inline _num_quadrature_points(ref_fes::ReferenceFEs) = num_cell_quadrature_points(first(ref_fes))
+@inline _num_quadrature_points(ref_fes::ReferenceFEs) = _num_quadrature_points(first(ref_fes))
 @inline _cell_interpolants(ref_fes::ReferenceFEs, q::Int) = map(r -> _cell_interpolants(r, q), ref_fes)
 
 @inline _element_scratch(::AssembledScalar, ref_fes, U::Tuple) = zero(eltype(first(U)))

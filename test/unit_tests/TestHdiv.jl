@@ -73,7 +73,9 @@ function test_hdiv_function_space()
     mesh = UnstructuredMesh("gmsh/cube_tet10.geo")
     V = FunctionSpace(mesh, HdivField, RaviartThomas)
     @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
-    @test_throws ArgumentError FunctionSpace(mesh, HdivField, RaviartThomas; is_juliac_safe = true)
+    V_el = FunctionSpace(mesh, HdivField, RaviartThomas, (Hex{RaviartThomas, 0}(), Tet{RaviartThomas, 0}()))
+    @test typeof(V_el.ref_fes) == typeof(V.ref_fes)
+    @test_throws ArgumentError FunctionSpace(mesh, HdivField, RaviartThomas, supported_elements(Val(3)))
   end
 end
 

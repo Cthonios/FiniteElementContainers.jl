@@ -493,16 +493,12 @@ function create_parameters(
   dofs = assembler.dof
   length(meshes) == length(dofs) ||
     _incompatible_block_fields("Got $(length(meshes)) meshes for $(length(dofs)) fields.")
-  if times === nothing
-    times = TimeStepper(0., 0., 1)
-  end
+  field_times = something(times, TimeStepper(0., 0., 1))
   vars = map(dof -> dof.var, dofs)
   split_kwargs = map(bcs -> _split_by_field(vars, bcs), values(kwargs))
-  field_parameters = ntuple(length(dofs)) do i
-    create_parameters(
-      meshes[i], assembler.field_assemblers[i], physics, props;
-      times = times, map(bcs -> bcs[i], split_kwargs)...
-    )
+  field_kwargs = ntuple(i -> map(bcs -> bcs[i], split_kwargs), Val(length(dofs)))
+  field_parameters = map(meshes, assembler.field_assemblers, field_kwargs) do mesh, field_assembler, bcs
+    create_parameters(mesh, field_assembler, physics, props; times = field_times, bcs...)
   end
   _update_system!(assembler)
   return BlockParameters(field_parameters)
@@ -513,12 +509,12 @@ function create_parameters(mesh, assembler::BlockSparseMatrixAssembler, physics,
 end
 
 function initialize!(p::BlockParameters)
-  foreach(initialize!, p.field_parameters)
+  _foreach_field(initialize!, p.field_parameters)
   return nothing
 end
 
 function update_bc_values!(p::BlockParameters, assembler::BlockSparseMatrixAssembler)
-  foreach(update_bc_values!, p.field_parameters, assembler.field_assemblers)
+  _foreach_field(update_bc_values!, p.field_parameters, assembler.field_assemblers)
   return nothing
 end
 
@@ -530,16 +526,16 @@ function update_dofs!(asm::BlockSparseMatrixAssembler, p::BlockParameters)
 end
 
 function _update_field!(p::BlockParameters)
-  foreach(_update_field!, p.field_parameters)
+  _foreach_field(_update_field!, p.field_parameters)
   return nothing
 end
 
 function _update_for_assembly!(p::BlockParameters, dofs::DofManagers, Uu)
-  foreach(_update_for_assembly!, p.field_parameters, dofs, _field_views(Uu, dofs))
+  _foreach_field(_update_for_assembly!, p.field_parameters, dofs, _field_views(Uu, dofs))
   return nothing
 end
 
 function _update_for_assembly!(p::BlockParameters, dofs::DofManagers, Uu, Vu)
-  foreach(_update_for_assembly!, p.field_parameters, dofs, _field_views(Uu, dofs), _field_views(Vu, dofs))
+  _foreach_field(_update_for_assembly!, p.field_parameters, dofs, _field_views(Uu, dofs), _field_views(Vu, dofs))
   return nothing
 end

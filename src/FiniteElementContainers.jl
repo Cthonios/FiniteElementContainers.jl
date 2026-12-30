@@ -91,6 +91,7 @@ export modify_field_gradients
 export AbstractColoring
 export DofColoring
 export FunctionSpace
+export supported_elements
 export NoColoring
 
 export num_elements
@@ -188,13 +189,17 @@ export TimeStepper
 export current_time
 
 # other exports from deps
+export Hex
 export Lagrange
 export MappedH1OrL2Interpolants
 export MappedH1OrL2SurfaceInterpolants
 export MappedHcurlInterpolants
 export MappedHdivInterpolants
 export NedelecFirstKind
+export Quad
 export RaviartThomas
+export Tet
+export Tri
 
 # dependencies
 import KernelAbstractions as KA

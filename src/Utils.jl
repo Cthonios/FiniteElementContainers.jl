@@ -128,14 +128,20 @@ function fec_foraxes(
     _fec_forindices(backend, f, axes(itr, dims), block_size, max_tasks, min_elems)
 end
 
-# On a juliac-safe fspace ref_fe is only available inside the
-# block_reference_element callback. Closures are kept out of the generated
-# functions below, which may not contain them. f::F forces specialization
-# where f is only passed through.
-@inline _block_call(f::F, fspace::FunctionSpace{false}, physics, b::Int) where F =
-    f(physics, block_reference_element(fspace, b), b)
-@inline _block_call(f::F, fspace::FunctionSpace{true}, physics, b::Int) where F =
-    block_reference_element(ref_fe -> f(physics, ref_fe, b), fspace, b)
+# The typed ref_fe is only available inside the block_reference_element callback. Closures are
+# kept out of the generated function below, which may not contain them. f::F forces
+# specialization where f is only passed through.
+@inline _block_call(f::F, fspace::FunctionSpace, physics, b::Int) where F =
+    _block_cell_reference_fe(ref_fe -> f(physics, ref_fe, b), fspace, b)
+
+# the reference element for kernels over cells
+@inline function _block_cell_reference_fe(f::F, fspace::FunctionSpace, b::Int) where F
+    return block_reference_element(fspace, b) do ref_fe
+        _call_with_cell_ref_fe(f, KA.get_backend(ref_fe.cell_interps.w), ref_fe)
+    end
+end
+@inline _call_with_cell_ref_fe(f::F, ::KA.CPU, ref_fe) where F = f(ref_fe)
+_call_with_cell_ref_fe(f::F, ::KA.Backend, ref_fe) where F = f(cell_reference_fe(ref_fe))
 
 @generated function _foreach_block(f, fspace::FunctionSpace, physics::Union{NamedTuple, Tuple})
     calls = map(k -> :(_block_call(f, fspace, physics[$k], $k)), 1:fieldcount(physics))
@@ -145,23 +151,15 @@ end
     end
 end
 
-# regular fspace: ref_fes is a NamedTuple with one entry per block
-@generated function _foreach_block(f, fspace::FunctionSpace{false}, physics::AbstractVector)
-    N = fieldcount(fieldtype(fspace, :ref_fes))
-    calls = map(k -> :(_block_call(f, fspace, physics[$k], $k)), 1:N)
-    return quote
-        $(calls...)
-        return nothing
-    end
-end
-
-function _foreach_block(f::F, fspace::FunctionSpace{true}, physics::AbstractVector) where F
+function _foreach_block(f::F, fspace::FunctionSpace, physics::AbstractVector) where F
     for b in eachindex(physics)
         _block_call(f, fspace, physics[b], b)
     end
     return nothing
 end
 
+# On GPUs ref_fe has no data of the sides, see cell_reference_fe.
+#
 # useful for assemblers that don't need atomic locks
 # like quadrature quantities and coo stiffness/mass representations
 foreach_block(f::F, fspace::FunctionSpace, p::Parameters) where F = _foreach_block(f, fspace, p.physics)
@@ -177,9 +175,22 @@ end
 # the callbacks of block_reference_element, hence the recursion
 @inline _block_ref_fes(f::F, ::Tuple{}, b::Int) where F = f(())
 @inline function _block_ref_fes(f::F, fspaces::Tuple, b::Int) where F
-    return block_reference_element(first(fspaces), b) do ref_fe
+    return _block_cell_reference_fe(first(fspaces), b) do ref_fe
         _block_ref_fes(ref_fes -> f((ref_fe, ref_fes...)), Base.tail(fspaces), b)
     end
+end
+
+# foreach over tuples with one entry of a different type for each field, whose calls are inferred
+# for any number of fields
+@inline function _foreach_field(f::F, fields::Vararg{Tuple, N}) where {F, N}
+    map((xs...) -> (f(xs...); nothing), fields...)
+    return nothing
+end
+
+# The callbacks are nested, one level for each field. This tells inference that the recursion
+# ends, otherwise it gives up on types which grow with each level.
+for f in (block_reference_element, _block_cell_reference_fe, _block_ref_fes), m in methods(f)
+    m.recursion_relation = Returns(true)
 end
 
 function foreach_block(f::F, fspaces::FunctionSpaces, p::BlockParameters) where F
@@ -194,54 +205,14 @@ function foreach_block(f::F, color::Integer, fspaces::FunctionSpaces, p::BlockPa
     return foreach_block(g, fspaces, p)
 end
 
-# assumes ref_fes is a namedtuple
-@generated function foreach_block(
-    f,
-    fspace::FunctionSpace{false, IT, IV, BTRE, C, R}
-) where {IT, IV, BTRE, C, R}
-    stmts = Expr(:block)
-    # NOTE need to grab one of the NamedTuple types to get the field count
-    ref_fes_type = fieldtype(fspace, :ref_fes)
-    N = fieldcount(ref_fes_type)
-    for k in 1:N
-        push!(stmts.args, quote
-            f(
-                block_reference_element(fspace, $k), $k
-            )
-        end)
-    end
-    return stmts
-end
-
-function foreach_block(f::F, fspace::FunctionSpace{true}) where F
+function foreach_block(f::F, fspace::FunctionSpace) where F
     for b in 1:num_blocks(fspace)
         block_reference_element(ref_fe -> f(ref_fe, b), fspace, b)
     end
     return nothing
 end
 
-# new methods below that source use
-@generated function foreach_block(
-    f,
-    color::Integer,
-    fspace::FunctionSpace{false, IT, IV, BTRE, C, R}
-) where {IT, IV, BTRE, C, R}
-    stmts = Expr(:block)
-    # NOTE need to grab one of the NamedTuple types to get the field count
-    ref_fes_type = fieldtype(fspace, :ref_fes)
-    N = fieldcount(ref_fes_type)
-    for k in 1:N
-        push!(stmts.args, quote
-            f(
-                get_elements_by_color(fspace, $k, color),
-                block_reference_element(fspace, $k), $k
-            )
-        end)
-    end
-    return stmts
-end
-
-function foreach_block(f::F, color::Integer, fspace::FunctionSpace{true}) where F
+function foreach_block(f::F, color::Integer, fspace::FunctionSpace) where F
     for b in 1:num_blocks(fspace)
         block_reference_element(fspace, b) do ref_fe
             f(get_elements_by_color(fspace, b, color), ref_fe, b)
@@ -254,13 +225,13 @@ end
 takes in the ids of the elements, e.g. of one color, and block id
 """
 function foreach_element(
-    f, elem_ids, block_id,
+    f::F, elem_ids, block_id,
     backend = KA.get_backend(elem_ids);
     max_tasks = Threads.nthreads(),
     min_elems = 1,
     # GPU settings
     block_size = 256
-)
+) where F
     _fec_forindices(backend, f, elem_ids, block_size, max_tasks, min_elems)
 end
 
@@ -268,13 +239,13 @@ end
 takes in connectivity and block id
 """
 function foreach_element(
-    f, conns::Connectivity, block_id,
+    f::F, conns::Connectivity, block_id,
     backend = KA.get_backend(conns.data);
     max_tasks = Threads.nthreads(),
     min_elems = 1,
     # GPU settings
     block_size = 256
-)
+) where F
     nelems = num_elements(conns, block_id)
     _fec_forindices(backend, f, 1:nelems, block_size, max_tasks, min_elems)
 end

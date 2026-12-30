@@ -70,7 +70,7 @@ function _update_bc_values!(::FunctionSpace, b, cache::NeumannBCContainer, func,
   return _update_bc_values!(cache.vals, func, ref_fe, cache.element_conns.data, cache.sides, X, t)
 end
 
-function _update_bc_values!(fspace::FunctionSpace{B, FT}, b, cache::NeumannBCContainer, func, ref_fe, X, t) where {B, FT <: HcurlOrHdivField}
+function _update_bc_values!(fspace::FunctionSpace{FT}, b, cache::NeumannBCContainer, func, ref_fe, X, t) where FT <: HcurlOrHdivField
   _, nodes, _ = _element_connectivities(fspace, b)
   (; elements, sides, vals) = cache
   fec_foraxes(vals, 2) do e

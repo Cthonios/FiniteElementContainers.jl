@@ -128,12 +128,12 @@ end
 
 # the N_reduced of both are the components that func of a NeumannBC multiplies
 @inline function _side_interpolants(
-  ref_fe::ReferenceFE{<:ReferenceFiniteElements.AbstractElementType{2, NedelecFirstKind}}, X_el, q, side
+  ref_fe::TypedReferenceFE{<:ReferenceFiniteElements.AbstractElementType{2, NedelecFirstKind}}, X_el, q, side
 )
   return ReferenceFiniteElements.MappedHcurlSurfaceInterpolants(ref_fe, X_el, q, side)
 end
 @inline function _side_interpolants(
-  ref_fe::ReferenceFE{<:ReferenceFiniteElements.AbstractElementType{ND, RaviartThomas}}, X_el, q, side
+  ref_fe::TypedReferenceFE{<:ReferenceFiniteElements.AbstractElementType{ND, RaviartThomas}}, X_el, q, side
 ) where ND
   return ReferenceFiniteElements.MappedHdivSurfaceInterpolants(ref_fe, X_el, q, side)
 end

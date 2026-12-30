@@ -36,7 +36,7 @@ function app_main(ARGS::Vector{String})
     #####################################
     # setup function space
     #####################################
-    V = FunctionSpace{true}(sim.mesh, H1Field, Lagrange)
+    V = FunctionSpace(sim.mesh, H1Field, Lagrange, supported_elements(Val(D)))
     u = ScalarFunction(V, "u")
     dof = DofManager{false}(u)
     asm = SparseMatrixAssembler{SPT, false, false}(dof)

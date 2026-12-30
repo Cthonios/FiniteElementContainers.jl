@@ -291,7 +291,7 @@ function test_mesh_topology(mesh, num_edges, num_facets, num_boundary)
   signs = zeros(Int, length(facets))
   correct = true
   for (b, conn) in enumerate(FEC.block_conns(mesh))
-    el = FEC._topology_element(mesh.element_types[block_names(mesh)[b]])
+    el = FEC._topology_element(identity, mesh.element_types[block_names(mesh)[b]])
     n_vertices = ReferenceFiniteElements.num_vertices_per_cell(el)
     sides = ND == 2 ? edge_vertices(el) : face_vertices(el)
     for e in axes(conn, 2)

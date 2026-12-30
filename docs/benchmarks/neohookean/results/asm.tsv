@@ -1,18 +1,18 @@
 FEC default	hex8	normR	0.019107188377967075
-FEC default	hex8	normK	8.52000226534626
-FEC default	hex8	R	0.000676904
-FEC default	hex8	R_med	0.000680454
+FEC default	hex8	normK	8.520002265346259
+FEC default	hex8	R	0.000627033
+FEC default	hex8	R_med	0.000632788
 FEC default	hex8	R_alloc	0
-FEC default	hex8	K	0.002924869
-FEC default	hex8	K_med	0.00295254
+FEC default	hex8	K	0.002772644
+FEC default	hex8	K_med	0.0028060745
 FEC default	hex8	K_alloc	0
 FEC in-place	hex8	normR	0.019107188377967075
-FEC in-place	hex8	normK	8.52000226534626
-FEC in-place	hex8	R	0.000343662
-FEC in-place	hex8	R_med	0.000345382
+FEC in-place	hex8	normK	8.520002265346259
+FEC in-place	hex8	R	0.000254491
+FEC in-place	hex8	R_med	0.0002574565
 FEC in-place	hex8	R_alloc	0
-FEC in-place	hex8	K	0.002614617
-FEC in-place	hex8	K_med	0.002624697
+FEC in-place	hex8	K	0.002548443
+FEC in-place	hex8	K_med	0.002558304
 FEC in-place	hex8	K_alloc	0
 Ferrite	hex8	normR	0.019107188377967068
 Ferrite	hex8	normK	8.520002265346257
@@ -48,19 +48,19 @@ LowLevelFEM	hex8	K_med	0.00779174
 LowLevelFEM	hex8	K_alloc	10045376
 FEC default	hex16	normR	0.009631186472460777
 FEC default	hex16	normK	12.899409596441833
-FEC default	hex16	R	0.005478645
-FEC default	hex16	R_med	0.0054839495
+FEC default	hex16	R	0.004831215
+FEC default	hex16	R_med	0.004834585
 FEC default	hex16	R_alloc	0
-FEC default	hex16	K	0.025818695
-FEC default	hex16	K_med	0.026182598
+FEC default	hex16	K	0.024251396
+FEC default	hex16	K_med	0.024382781
 FEC default	hex16	K_alloc	0
 FEC in-place	hex16	normR	0.009631186472460777
 FEC in-place	hex16	normK	12.899409596441833
-FEC in-place	hex16	R	0.002543556
-FEC in-place	hex16	R_med	0.002547626
+FEC in-place	hex16	R	0.00197068
+FEC in-place	hex16	R_med	0.001972901
 FEC in-place	hex16	R_alloc	0
-FEC in-place	hex16	K	0.022905136
-FEC in-place	hex16	K_med	0.0230162665
+FEC in-place	hex16	K	0.022097285
+FEC in-place	hex16	K_med	0.022247166
 FEC in-place	hex16	K_alloc	0
 Ferrite	hex16	normR	0.009631186472460774
 Ferrite	hex16	normK	12.899409596441828
@@ -96,19 +96,19 @@ LowLevelFEM	hex16	K_med	0.063356791
 LowLevelFEM	hex16	K_alloc	81197968
 FEC default	hex24	normR	0.006422929783117808
 FEC default	hex24	normK	16.149029831237737
-FEC default	hex24	R	0.018572408
-FEC default	hex24	R_med	0.018589368
+FEC default	hex24	R	0.016483526
+FEC default	hex24	R_med	0.016499866
 FEC default	hex24	R_alloc	0
-FEC default	hex24	K	0.09012036
-FEC default	hex24	K_med	0.09027281
+FEC default	hex24	K	0.086438081
+FEC default	hex24	K_med	0.086623962
 FEC default	hex24	K_alloc	0
 FEC in-place	hex24	normR	0.006422929783117808
 FEC in-place	hex24	normK	16.149029831237737
-FEC in-place	hex24	R	0.008611425
-FEC in-place	hex24	R_med	0.008638215
+FEC in-place	hex24	R	0.006645335
+FEC in-place	hex24	R_med	0.0066573150000000005
 FEC in-place	hex24	R_alloc	0
-FEC in-place	hex24	K	0.07923916
-FEC in-place	hex24	K_med	0.079741843
+FEC in-place	hex24	K	0.077619627
+FEC in-place	hex24	K_med	0.0780165635
 FEC in-place	hex24	K_alloc	0
 Ferrite	hex24	normR	0.006422929783117806
 Ferrite	hex24	normK	16.14902983123773
@@ -143,20 +143,20 @@ LowLevelFEM	hex24	K	0.221467546
 LowLevelFEM	hex24	K_med	0.23356926700000002
 LowLevelFEM	hex24	K_alloc	273892160
 FEC default	hex32	normR	0.00481585713616167
-FEC default	hex32	normK	18.850434858374445
-FEC default	hex32	R	0.044253067
-FEC default	hex32	R_med	0.044280577
+FEC default	hex32	normK	18.85043485837445
+FEC default	hex32	R	0.041173916
+FEC default	hex32	R_med	0.041195431500000004
 FEC default	hex32	R_alloc	0
-FEC default	hex32	K	0.215736488
-FEC default	hex32	K_med	0.216246196
+FEC default	hex32	K	0.205383548
+FEC default	hex32	K_med	0.20593381649999998
 FEC default	hex32	K_alloc	0
 FEC in-place	hex32	normR	0.00481585713616167
-FEC in-place	hex32	normK	18.850434858374445
-FEC in-place	hex32	R	0.020396868
-FEC in-place	hex32	R_med	0.020414407
+FEC in-place	hex32	normK	18.85043485837445
+FEC in-place	hex32	R	0.015773033
+FEC in-place	hex32	R_med	0.015785423
 FEC in-place	hex32	R_alloc	0
-FEC in-place	hex32	K	0.190344468
-FEC in-place	hex32	K_med	0.191274654
+FEC in-place	hex32	K	0.185239306
+FEC in-place	hex32	K_med	0.1864065315
 FEC in-place	hex32	K_alloc	0
 Ferrite	hex32	normR	0.0048158571361616685
 Ferrite	hex32	normK	18.85043485837444

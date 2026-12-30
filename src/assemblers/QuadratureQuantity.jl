@@ -59,15 +59,9 @@ function assemble_quadrature_quantity!(
   U = p.field
   U_old = p.field_old
   _update_for_assembly!(p, dof, Uu)
-  for (b, (
-    block_storage,
-    block_physics, ref_fe
-  )) in enumerate(zip(
-    values(storage),
-    values(p.physics), values(fspace.ref_fes)
-  ))
+  foreach_block(fspace, p) do block_physics, ref_fe, b
     _assemble_block!(
-      block_storage,
+      storage[b],
       func,
       b,
       block_physics,

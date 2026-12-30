@@ -88,6 +88,9 @@ return JxW * R[:]
 - `unpack_field(∇u_q, i)` returns row `i` as a vector, and `unpack_field(∇u_q, i, j, Val(j - i + 1))`
   returns rows `i` to `j` as a matrix.
 
+`map_interpolants` and the `interpolate_field_*` methods without `physics` are part of
+ReferenceFiniteElements and work with any arrays.
+
 For mechanics, see [Formulations](@ref).
 
 ## An example with everything

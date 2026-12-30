@@ -317,6 +317,21 @@ function test_point_source_bc_init(mesh, fspace)
   @show sources
 end
 
+# expressions are what input files give
+function test_point_source_bc_expression(mesh, fspace)
+  dof = DofManager(ScalarFunction(fspace, "u"))
+  func = FEC.Expressions.ScalarExpressionFunction{Float64}("2.0 * x + t", ["x", "y", "t"])
+  source_in = [PointSourceBC("u", func; nodeset_name = "nset_1")]
+  sources = PointSourceBCs(mesh, dof, source_in)
+  FEC.update_bc_values!(sources, mesh.nodal_coords, 0.5)
+  @test sources.bc_cache.vals ≈ 2. .* mesh.nodal_coords[1, sources.bc_cache.nodes] .+ 0.5
+
+  empty_sources = PointSourceBCs(mesh, dof, empty(source_in))
+  @test length(empty_sources) == 0
+  @test isempty(empty_sources.bc_lengths)
+  @test typeof(empty_sources.bc_funcs) === typeof(sources.bc_funcs)
+end
+
 function test_robin_bc_input()
   bc = RobinBC("my_var", dummy_func_3, "my_sset")
   @test bc.var_name == "my_var"
@@ -384,6 +399,7 @@ end
 
   # point source
   test_point_source_bc_init(mesh, fspace)
+  test_point_source_bc_expression(mesh, fspace)
 
   # robin
   test_robin_bc_input()

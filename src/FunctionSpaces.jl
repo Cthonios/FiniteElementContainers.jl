@@ -18,74 +18,27 @@ const _default_p = Dict{String, Int}(
 # to FunctionSpace.  TETRA15 is the quadratic tetrahedron enriched with one
 # cubic bubble per face and one quartic interior bubble, in a nodal basis;
 # its fifteen nodes exist only for that basis.
-const _required_interp_type = Dict{String, Any}(
+const _required_interp_type = Dict{String, DataType}(
   "TETRA15" => EnrichedLagrange
 )
 # The lowest quadrature degree that integrates the stiffness of an element
 # exactly for a constant material; a lower degree leaves spurious zero-energy
 # modes (21 of them on TETRA15 with the 4- or 5-point rules).
-const _default_q = Dict{String, Int}(
-  "HEX"     => 2,
-  "HEX8"    => 2,
-  "QUAD"    => 2,
-  "QUAD4"   => 2,
-  "QUAD9"   => 2,
-  "TRI"     => 2,
-  "TRI3"    => 2,
-  "TRI6"    => 2,
-  "TET"     => 2,
-  "TET4"    => 2,
-  "TETRA"   => 2,
-  "TETRA4"  => 2,
-  "TETRA10" => 2,
-  "TETRA15" => 5
-)
-const _el_name_to_juliac_safe_id = Dict{String, Int}(
-  "HEX"     => 1,
-  "HEX8"    => 1,
-  "QUAD"    => 2,
-  "QUAD4"   => 2,
-  "QUAD9"   => 3,
-  "TRI"     => 4,
-  "TRI3"    => 4,
-  "TRI6"    => 5,
-  "TET"     => 6,
-  "TET4"    => 6,
-  "TETRA"   => 6,
-  "TETRA4"  => 6,
-  "TETRA10" => 7,
-  "TETRA15" => 8
-)
-const _juliac_safe_ref_fes = (
-  ReferenceFE(Hex{Lagrange, 1}(), GaussLobattoLegendre(2, 2)),  # HEX8 for Lagrange
-  ReferenceFE(Quad{Lagrange, 1}(), GaussLobattoLegendre(2, 2)), # QUAD4 for Lagrange
-  ReferenceFE(Quad{Lagrange, 2}(), GaussLobattoLegendre(2, 2)), # QUAD9 for Lagrange
-  ReferenceFE(Tri{Lagrange, 1}(), GaussLobattoLegendre(2, 2)),  # Tri3 for Lagrange
-  ReferenceFE(Tri{Lagrange, 2}(), GaussLobattoLegendre(2, 2)),  # Tri3 for Lagrange
-  ReferenceFE(Tet{Lagrange, 1}(), GaussLobattoLegendre(2, 2)),  # Tri3 for Lagrange
-  ReferenceFE(Tet{Lagrange, 2}(), GaussLobattoLegendre(2, 2)),  # Tri3 for Lagrange
-  ReferenceFE(Tet{EnrichedLagrange, 2}(), GaussLegendre(5, 5))  # TETRA15
-)
-const MAX_BLOCKS = 16
+_default_q_degree(::ReferenceFiniteElements.AbstractElementType) = 2
+_default_q_degree(::Tet{EnrichedLagrange}) = 5
 
-function _setup_juliac_safe_block_to_ref_fe_id(mesh::AbstractMesh)
-  names = block_names(mesh)
-  el_types = map(x -> _el_name_to_juliac_safe_id[uppercase(mesh.element_types[x])], names)
-  N = length(names)
-  return ntuple(i -> i <= N ? el_types[i] : -1, Val(MAX_BLOCKS))  # replace `i` with your actual block value
-end
+"""
+    supported_elements(Val(D))
 
-function _setup_block_to_ref_fe_id(mesh::AbstractMesh)
-  return 1:length(block_names(mesh)) |> collect
-end
-
-function _setup_block_to_ref_fe_id(mesh::AbstractMesh, ::Val{is_juliac_safe}) where is_juliac_safe
-  if is_juliac_safe
-    return _setup_juliac_safe_block_to_ref_fe_id(mesh)
-  else
-    return _setup_block_to_ref_fe_id(mesh)
-  end
-end
+The elements of dimension `D` that a block of an `H1Field` space with `Lagrange` polynomials
+can have. Pass them to [`FunctionSpace`](@ref) in executables built with `--trim`.
+"""
+supported_elements(::Val{2}) = (
+  Quad{Lagrange, 1}(), Quad{Lagrange, 2}(), Tri{Lagrange, 1}(), Tri{Lagrange, 2}()
+)
+supported_elements(::Val{3}) = (
+  Hex{Lagrange, 1}(), Tet{Lagrange, 1}(), Tet{Lagrange, 2}(), Tet{EnrichedLagrange, 2}()
+)
 
 # The polynomial type of a block: the one the element name requires when it
 # requires one, otherwise the one passed to FunctionSpace.  A conflicting
@@ -94,47 +47,62 @@ function _block_interp_type(elem_name::String, interp_type)
   required = get(_required_interp_type, elem_name, nothing)
   required === nothing && return interp_type
   if !(interp_type === Lagrange || interp_type === required)
-    error("Element type $elem_name requires the $(required) basis; " *
-          "FunctionSpace was asked for $(interp_type).")
+    error("Element type $elem_name requires the $(nameof(required)) basis; " *
+          "FunctionSpace was asked for $(nameof(interp_type)).")
   end
   return required
 end
 
-"""
-default code path that sets up ref fes as a namedtuple
-"""
-function _setup_ref_fes(
-  mesh::AbstractMesh,
-  interp_type, p_degree,
-  q_type::Type{<:ReferenceFiniteElements.AbstractQuadratureType}, q_degree;
-  interps_type = nothing
-)
-  names = block_names(mesh)
-  ref_fes = ReferenceFE[]
-  for block_name in names
-    elem_name = uppercase(mesh.element_types[block_name])
-    elem_type = elem_type_map[elem_name]
-    # Defaults are per block: a mesh may mix element types.
-    interp = _block_interp_type(elem_name, interp_type)
-    default_p = interp === RaviartThomas || interp === NedelecFirstKind ? 0 : _default_p[elem_name]
-    p = p_degree === nothing ? default_p : p_degree
-    q = q_degree === nothing ? _default_q[elem_name] : q_degree
-    element = elem_type{interp, p}()
-    ref_fe = interps_type === nothing ? ReferenceFE(element, q_type(q)) : ReferenceFE(element, q_type(q), interps_type)
-    push!(ref_fes, ref_fe)
-  end
-  ref_fes = NamedTuple{tuple(Symbol.(names)...)}(tuple(ref_fes...))
-  return ref_fes
+# Defaults are per block: a mesh may mix element types.
+function _block_p_degree(elem_name, interp_type, p_degree)
+  p_degree === nothing || return p_degree
+  return interp_type === RaviartThomas || interp_type === NedelecFirstKind ? 0 : _default_p[elem_name]
 end
 
+# the different elements of the mesh
+function _mesh_elements(mesh, interp_type, p_degree)
+  return Tuple(unique(map(block_names(mesh)) do name
+    elem_name = uppercase(mesh.element_types[name])
+    interp = _block_interp_type(elem_name, interp_type)
+    elem_type_map[elem_name]{interp, _block_p_degree(elem_name, interp, p_degree)}()
+  end))
+end
+
+# One ReferenceFE per block. `q_rule` gives the quadrature rule of an element. Everything is
+# inferred if the types of `elements` and `q_rule` are, even though the element types of the
+# mesh are only known at run time.
 function _setup_ref_fes(
-  mesh, interp_type, p_degree, q_type, q_degree, ::Val{is_juliac_safe}
-) where is_juliac_safe
-  if is_juliac_safe
-    return _juliac_safe_ref_fes
-  else
-    return _setup_ref_fes(mesh, interp_type, p_degree, q_type, q_degree)
+  create_ref_fe::F, mesh, ::Type{PT}, elements::Tuple, p_degree, q_rule
+) where {F, PT}
+  return map(block_names(mesh)) do name
+    elem_name = uppercase(mesh.element_types[name])
+    interp = _block_interp_type(elem_name, PT)
+    p = _block_p_degree(elem_name, interp, p_degree)
+    _block_ref_fe(create_ref_fe, elements, elem_name, interp, p, q_rule)
   end
+end
+
+function _block_ref_fe(create_ref_fe::F, elements::Tuple, elem_name, interp_type, p, q_rule) where F
+  el = first(elements)
+  if elem_type_map[elem_name] === Base.typename(typeof(el)).wrapper &&
+     ReferenceFiniteElements.polynomial_type(el) === interp_type &&
+     ReferenceFiniteElements.polynomial_degree(el) == p
+    return create_ref_fe(el, q_rule(el))
+  end
+  return _block_ref_fe(create_ref_fe, Base.tail(elements), elem_name, interp_type, p, q_rule)
+end
+
+function _block_ref_fe(create_ref_fe::F, ::Tuple{}, elem_name, interp_type, p, q_rule) where F
+  throw(ArgumentError("The mesh has a block of type $elem_name, which is not one of the elements given to FunctionSpace"))
+end
+
+# a function, since a type would not be specialized on
+_default_ref_fe(el, q_rule) = ReferenceFE(el, q_rule)
+
+_quadrature_rule(::Type{QT}, ::Nothing) where QT = el -> QT(_default_q_degree(el))
+Base.@constprop :aggressive @inline function _quadrature_rule(::Type{QT}, q_degree::Int) where QT
+  q_rule = QT(q_degree)
+  return el -> q_rule
 end
 
 """
@@ -154,21 +122,21 @@ its edges for an `HcurlField`.
 They are the same for an `H1Field`. `dof_signs` is `1` or `-1` for each entry of
 `dof_conns` if the dofs have a direction, and `nothing` otherwise.
 `elem_colors` is an [`AbstractColoring`](@ref) of the elements.
+`ref_fes` has the reference element of each block. `elements` are the different elements that
+they can have, for which kernels are compiled, see [`block_reference_element`](@ref).
 """
 struct FunctionSpace{
-  IsJuliaCSafe,
   FieldType,
   IT            <: Integer,
   IV            <: AbstractVector{IT},
   RT            <: Number,
   RV            <: AbstractVector{RT},
   ND,
-  BTRE,
-  RefFEs,
+  RE            <: ReferenceFE,
+  Elements      <: Tuple,
   C             <: AbstractColoring
 } <: AbstractFunctionSpace
   block_names::Vector{String}
-  block_to_ref_fe_id::BTRE
   coords::H1Field{RT, RV, ND}
   dof_conns::Connectivity{IT, IV}
   dof_signs::Union{Nothing, Connectivity{IT, IV}}
@@ -178,54 +146,69 @@ struct FunctionSpace{
   elem_id_maps::Vector{Vector{IT}} # TODO create new type for ID map similar to connectivity
   # need to remove this mabye?
   node_id_map::IV
-  ref_fes::RefFEs
+  ref_fes::Vector{RE}
+  elements::Elements
 
-  function FunctionSpace{is_juliac_safe, FT}(
-    block_names, block_to_ref_fe_id, coords, dof_conns, dof_signs,
-    elem_colors, elem_conns, elem_id_maps, node_id_map, ref_fes
-  ) where {is_juliac_safe, FT}
+  function FunctionSpace{FT}(
+    block_names, coords, dof_conns, dof_signs,
+    elem_colors, elem_conns, elem_id_maps, node_id_map, ref_fes, elements
+  ) where FT
     new{
-      is_juliac_safe, FT, eltype(elem_conns.data), typeof(elem_conns.data), 
+      FT, eltype(elem_conns.data), typeof(elem_conns.data),
       eltype(coords), typeof(coords.data), size(coords, 1),
-      typeof(block_to_ref_fe_id), typeof(ref_fes), typeof(elem_colors)
+      eltype(ref_fes), typeof(elements), typeof(elem_colors)
     }(
-      block_names, block_to_ref_fe_id, coords, dof_conns, dof_signs,
-      elem_colors, elem_conns, elem_id_maps, node_id_map, ref_fes
+      block_names, coords, dof_conns, dof_signs,
+      elem_colors, elem_conns, elem_id_maps, node_id_map, ref_fes, elements
     )
   end
 end
 
+"""
+    FunctionSpace(mesh, field_type, interp_type, [elements,] q_type = GaussLobattoLegendre; kwargs...)
+
+`elements` is a tuple of the elements that the blocks of the mesh can have, by default those
+that they do have. It has to be given in executables built with `--trim`, where the kernels are
+compiled before the mesh is known, e.g. as [`supported_elements`](@ref) or as
+`(Quad{Lagrange, 1}(),)`. Kernels are compiled for all of them.
+
+The keyword arguments are `p_degree` and `q_degree`, by default those of the element types of
+the mesh, and `coloring`.
+"""
 function FunctionSpace(
-  mesh::AbstractMesh, field_type::Type{FT}, interp_type,
+  mesh::AbstractMesh, field_type::Type, interp_type,
+  q_type::Type{<:ReferenceFiniteElements.AbstractQuadratureType} = GaussLobattoLegendre;
+  p_degree::Union{Int, Nothing} = nothing, kwargs...
+)
+  elements = _mesh_elements(mesh, interp_type, p_degree)
+  return FunctionSpace(mesh, field_type, interp_type, elements, q_type; p_degree = p_degree, kwargs...)
+end
+
+# the types of the coloring and the quadrature rule are otherwise not inferred from the keywords,
+# in executables built with `--trim` only if these methods are also inlined
+Base.@constprop :aggressive @inline function FunctionSpace(
+  mesh::AbstractMesh, ::Type{H1Field}, interp_type::Type{PT}, elements::Tuple,
   ::Type{QT} = GaussLobattoLegendre;
-  is_juliac_safe::Bool = false,
   p_degree::Union{Int, Nothing} = nothing,
   q_degree::Union{Int, Nothing} = nothing,
   coloring::Type{C} = DofColoring
-) where {FT, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
-  return FunctionSpace{is_juliac_safe}(
-    mesh, field_type, interp_type, QT;
-    p_degree = p_degree, q_degree = q_degree, coloring = coloring
+) where {PT, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
+  return _h1_function_space(
+    mesh, interp_type, elements, p_degree, _quadrature_rule(QT, q_degree), coloring
   )
 end
 
-# the type of the coloring is otherwise not inferred when it is given as a keyword
-Base.@constprop :aggressive function FunctionSpace{is_juliac_safe}(
-  mesh::AbstractMesh, ::Type{H1Field}, interp_type,
-  q_type::Type{QT} = GaussLobattoLegendre;
-  p_degree::Union{Int, Nothing} = nothing,
-  q_degree::Union{Int, Nothing} = nothing,
-  coloring::Type{C} = DofColoring
-) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
-  ref_fes = _setup_ref_fes(mesh, interp_type, p_degree, q_type, q_degree, Val{is_juliac_safe}())
+function _h1_function_space(
+  mesh, interp_type::Type{PT}, elements, p_degree, q_rule::Q, ::Type{C}
+) where {PT, Q, C <: AbstractColoring}
+  ref_fes = _setup_ref_fes(_default_ref_fe, mesh, interp_type, elements, p_degree, q_rule)
   coords = mesh.nodal_coords
   conns = Connectivity(block_conns(mesh))
   elem_id_maps = block_id_maps(mesh)
-  block_to_ref_fe_id = _setup_block_to_ref_fe_id(mesh, Val{is_juliac_safe}())
 
-  return FunctionSpace{is_juliac_safe, H1Field}(
-    mesh.element_block_names, block_to_ref_fe_id, coords, conns, nothing,
-    coloring(conns), conns, elem_id_maps, mesh.node_id_map, ref_fes
+  return FunctionSpace{H1Field}(
+    mesh.element_block_names, coords, conns, nothing,
+    C(conns), conns, elem_id_maps, mesh.node_id_map, ref_fes, elements
   )
 end
 
@@ -235,21 +218,17 @@ Space of vector fields with continuous normal components and one dof per facet, 
 flux through it. Use `RaviartThomas` as `interp_type`, which supports 2D and 3D meshes.
 The geometry is linear, i.e. higher order nodes of the mesh are not used.
 """
-function FunctionSpace{is_juliac_safe}(
-  mesh::AbstractMesh, ::Type{HdivField}, interp_type,
-  q_type::Type{QT} = GaussLobattoLegendre;
+Base.@constprop :aggressive @inline function FunctionSpace(
+  mesh::AbstractMesh, ::Type{HdivField}, interp_type::Type{PT}, elements::Tuple,
+  ::Type{QT} = GaussLobattoLegendre;
   p_degree::Union{Int, Nothing} = nothing,
   q_degree::Union{Int, Nothing} = nothing,
   coloring::Type{C} = DofColoring
-) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
-  elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
-  if interp_type === RaviartThomas && is_juliac_safe
-    throw(ArgumentError("RaviartThomas is not juliac-safe"))
-  end
+) where {PT, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
   # TODO one dof per facet, i.e. only the lowest order space
   return _entity_function_space(
-    FunctionSpace{is_juliac_safe, HdivField}, mesh, elements, MeshTopology(mesh).facets,
-    interp_type, q_type, p_degree, q_degree, coloring
+    HdivField, mesh, MeshTopology(mesh).facets,
+    interp_type, elements, p_degree, _quadrature_rule(QT, q_degree), coloring
   )
 end
 
@@ -260,42 +239,39 @@ circulation along it from its lower to its higher global node id. `interp_type` 
 be `NedelecFirstKind`, which supports 2D meshes. The geometry is linear, i.e. higher
 order nodes of the mesh are not used.
 """
-function FunctionSpace{is_juliac_safe}(
-  mesh::AbstractMesh, ::Type{HcurlField}, interp_type,
-  q_type::Type{QT} = GaussLobattoLegendre;
+Base.@constprop :aggressive @inline function FunctionSpace(
+  mesh::AbstractMesh, ::Type{HcurlField}, interp_type::Type{PT}, elements::Tuple,
+  ::Type{QT} = GaussLobattoLegendre;
   p_degree::Union{Int, Nothing} = nothing,
   q_degree::Union{Int, Nothing} = nothing,
   coloring::Type{C} = DofColoring
-) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
-  elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
-  if interp_type !== NedelecFirstKind || is_juliac_safe || any(e -> ReferenceFiniteElements.dimension(e) != 2, elements)
-    throw(ArgumentError("Hcurl spaces require NedelecFirstKind and a 2D mesh and are not juliac-safe"))
+) where {PT, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
+  if interp_type !== NedelecFirstKind || size(mesh.nodal_coords, 1) != 2
+    throw(ArgumentError("Hcurl spaces require NedelecFirstKind and a 2D mesh"))
   end
   return _entity_function_space(
-    FunctionSpace{is_juliac_safe, HcurlField}, mesh, elements, MeshTopology(mesh).edges,
-    interp_type, q_type, p_degree, q_degree, coloring
+    HcurlField, mesh, MeshTopology(mesh).edges,
+    interp_type, elements, p_degree, _quadrature_rule(QT, q_degree), coloring
   )
 end
 
 # one dof for each of the entities, with a sign for each element
 function _entity_function_space(
-  type::Type{<:FunctionSpace{is_juliac_safe}}, mesh, elements, entities::MeshEntities,
-  interp_type, q_type, p_degree, q_degree, coloring::Type{<:AbstractColoring}
-) where is_juliac_safe
-  ref_fes = _setup_ref_fes(mesh, interp_type, p_degree, q_type, q_degree, Val{is_juliac_safe}())
+  ::Type{FT}, mesh, entities::MeshEntities,
+  interp_type::Type{PT}, elements, p_degree, q_rule::Q, ::Type{C}
+) where {FT, PT, Q, C <: AbstractColoring}
+  ref_fes = _setup_ref_fes(
+    _default_ref_fe, mesh, interp_type, elements, p_degree, q_rule
+  )
   coords = mesh.nodal_coords
-  # vertices come first in every element type
-  conns = Connectivity(map(block_conns(mesh), elements) do conn, element
-    conn[1:ReferenceFiniteElements.num_vertices_per_cell(element), :]
-  end)
+  conns = _vertex_connectivity(mesh)
   elem_id_maps = block_id_maps(mesh)
-  block_to_ref_fe_id = _setup_block_to_ref_fe_id(mesh, Val{is_juliac_safe}())
   dof_conns = Connectivity(entities.elem_to_entities)
 
-  return type(
-    block_names(mesh), block_to_ref_fe_id, coords,
+  return FunctionSpace{FT}(
+    block_names(mesh), coords,
     dof_conns, Connectivity(entities.orientations),
-    coloring(dof_conns), conns, elem_id_maps, mesh.node_id_map, ref_fes
+    C(dof_conns), conns, elem_id_maps, mesh.node_id_map, ref_fes, elements
   )
 end
 
@@ -306,52 +282,51 @@ are those of `interp_type` of degree `p_degree`, which can be `0`, and are numbe
 element by element, so elements share none. The geometry is linear, i.e. only the
 vertices of the mesh are used.
 """
-function FunctionSpace{is_juliac_safe}(
-  mesh::AbstractMesh, ::Type{L2Field}, interp_type,
-  q_type::Type{QT} = GaussLobattoLegendre;
+Base.@constprop :aggressive @inline function FunctionSpace(
+  mesh::AbstractMesh, ::Type{L2Field}, interp_type::Type{PT}, elements::Tuple,
+  ::Type{QT} = GaussLobattoLegendre;
   p_degree::Union{Int, Nothing} = nothing,
   q_degree::Union{Int, Nothing} = nothing,
   coloring::Type{C} = DofColoring
-) where {is_juliac_safe, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
-  is_juliac_safe && throw(ArgumentError("L2 spaces are not juliac-safe"))
-  ref_fes = _setup_ref_fes(
-    mesh, interp_type, p_degree, q_type, q_degree; interps_type = StaticL2Interpolants
+) where {PT, QT <: ReferenceFiniteElements.AbstractQuadratureType, C <: AbstractColoring}
+  return _l2_function_space(
+    mesh, interp_type, elements, p_degree, _quadrature_rule(QT, q_degree), coloring
   )
-  elements = map(name -> _topology_element(mesh.element_types[name]), block_names(mesh))
-  conns = Connectivity(map(block_conns(mesh), elements) do conn, element
-    conn[1:ReferenceFiniteElements.num_vertices_per_cell(element), :]
-  end)
-  block_dofs = similar.(block_conns(mesh), Int.(map(num_cell_dofs, values(ref_fes))), size.(block_conns(mesh), 2))
+end
+
+function _l2_function_space(
+  mesh, interp_type::Type{PT}, elements, p_degree, q_rule::Q, ::Type{C}
+) where {PT, Q, C <: AbstractColoring}
+  ref_fes = _setup_ref_fes(mesh, interp_type, elements, p_degree, q_rule) do el, el_q_rule
+    ReferenceFE(el, el_q_rule, L2Interpolants)
+  end
+  conns = _vertex_connectivity(mesh)
+  block_dofs = map((conn, ref_fe) -> similar(conn, num_cell_dofs(ref_fe), size(conn, 2)), block_conns(mesh), ref_fes)
   offset = 0
   for dofs in block_dofs
     dofs .= reshape(offset .+ eachindex(dofs), size(dofs))
     offset += length(dofs)
   end
   elem_id_maps = block_id_maps(mesh)
-  block_to_ref_fe_id = _setup_block_to_ref_fe_id(mesh)
   dof_conns = Connectivity(block_dofs)
 
-  return FunctionSpace{false, L2Field}(
-    block_names(mesh), block_to_ref_fe_id, mesh.nodal_coords, dof_conns, nothing,
-    coloring(dof_conns), conns, elem_id_maps, mesh.node_id_map, ref_fes
+  return FunctionSpace{L2Field}(
+    block_names(mesh), mesh.nodal_coords, dof_conns, nothing,
+    C(dof_conns), conns, elem_id_maps, mesh.node_id_map, ref_fes, elements
   )
 end
 
 function Base.show(io::IO, fspace::FunctionSpace)
   println(io, "FunctionSpace:")
   println(io, "  Type: $(typeof(fspace.coords).name.name)")
-  for (block_name, block_id) in zip(fspace.block_names, fspace.block_to_ref_fe_id)
+  for (block_name, ref_fe) in zip(fspace.block_names, fspace.ref_fes)
     println(io, "  $block_name:")
-    # println(io, "    Element type = $(fspace.ref_fes[block_id].element)")
+    println(io, "    Element type = $(ReferenceFiniteElements.element(ref_fe))")
   end
 end
 
-function _field_type(::FunctionSpace{B, FT, I, V, BTRE, C, R}) where {B, FT, I, V, BTRE, C, R}
+function _field_type(::FunctionSpace{FT}) where FT
   return FT
-end
-
-function _is_juliac_safe(::FunctionSpace{B, FT, I, V, BTRE, C, R}) where {B, FT, I, V, BTRE, C, R}
-  return B
 end
 
 """
@@ -366,71 +341,28 @@ function block_entity_size(fspace::FunctionSpace, b::Int)
   return (num_entities_per_element(fspace, b), num_elements(fspace, b))
 end
 
-function block_reference_element(fspace::FunctionSpace{false}, block_id::Int)
+"""
+    block_reference_element(fspace, b)
+
+The `ReferenceFE` of block `b`.
+"""
+function block_reference_element(fspace::FunctionSpace, block_id::Int)
   return fspace.ref_fes[block_id]
 end
 
-_coord_dim(::Type{<:FunctionSpace{B, FT, IT, IV, RT, RV, ND}}) where {B, FT, IT, IV, RT, RV, ND} = ND
+"""
+    block_reference_element(f, fspace, b)
 
-# indices into a juliac-safe ref_fes tuple whose element dimension matches
-# the coordinate dimension, i.e. the only ones a block can map to
-function _juliac_safe_ref_fe_ids(fspace::Type{<:FunctionSpace{true}})
-  ref_fes_type = fieldtype(fspace, :ref_fes)
-  ND = _coord_dim(fspace)
-  return filter(1:fieldcount(ref_fes_type)) do j
-    el_type = fieldtype(ref_fes_type, j).parameters[1]
-    ReferenceFiniteElements.dimension(el_type()) == ND
-  end
+Call `f` with the `TypedReferenceFE` of block `b`, whose size is known to the compiler, unlike
+that of `block_reference_element(fspace, b)`.
+"""
+@inline function block_reference_element(f::F, fspace::FunctionSpace, block_id::Int) where F
+  return with_typed_reference_fe(f, block_reference_element(fspace, block_id), fspace.elements)
 end
 
-block_reference_element(f::F, fspace::FunctionSpace{false}, block_id::Int) where F =
-  f(block_reference_element(fspace, block_id))
-
-# On a juliac-safe space the block to ref_fe map is runtime data, so the
-# ref_fe type is only known inside a branch. f is called there, which avoids
-# returning a Union; the result is concrete whenever f's return type is.
-@generated function block_reference_element(
-  f,
-  fspace::FunctionSpace{true},
-  block_id::Int
-)
-  cases = map(_juliac_safe_ref_fe_ids(fspace)) do j
-    quote
-      if id == $j
-        return f(fspace.ref_fes[$j])
-      end
-    end
-  end
-
-  quote
-    id = fspace.block_to_ref_fe_id[block_id]
-    if id == -1
-      error("Inactive block ", block_id)
-    end
-    $(cases...)
-    error("Invalid ref_fe id ", id)
-  end
-end
-
-function block_reference_element(::FunctionSpace{true}, ::Int)
-  error(
-    "block_reference_element(fspace, block_id) is not type stable on a " *
-    "juliac-safe FunctionSpace. Use block_reference_element(f, fspace, block_id)."
-  )
-end
-
-# this does not work behind juliac
-function block_quadrature_size(fspace::FunctionSpace{false}, b::Int)
-  ref_fe = block_reference_element(fspace, b)
-  nq = num_cell_quadrature_points(ref_fe)::Int
-  ne = num_elements(fspace, b)
-  return (nq, ne)
-end
-
-function block_quadrature_size(fspace::FunctionSpace{true}, b::Int)
-  nq = block_reference_element(num_cell_quadrature_points, fspace, b)::Int
-  ne = num_elements(fspace, b)
-  return (nq, ne)
+function block_quadrature_size(fspace::FunctionSpace, b::Int)
+  nq = num_cell_quadrature_points(block_reference_element(fspace, b))
+  return (nq, num_elements(fspace, b))
 end
 
 function block_quadrature_sizes(fspace::FunctionSpace)
@@ -531,8 +463,10 @@ function num_entities(fspace::FunctionSpace)
 end
 
 # for code that assumes that the dofs are on the nodes
+_has_nodal_dofs(::FunctionSpace{FT}) where FT = !(FT <: HcurlOrHdivField || FT == L2Field)
+
 function _check_nodal_dofs(fspace::FunctionSpace, what::String)
-  if _field_type(fspace) <: HcurlOrHdivField || _field_type(fspace) == L2Field
+  if !_has_nodal_dofs(fspace)
     throw(ArgumentError(what * " not yet supported for Hdiv, Hcurl and L2 fields"))
   end
   return nothing
@@ -540,14 +474,13 @@ end
 
 # for the element loops
 function _check_assembly_supported(fspace::FunctionSpace)
-  if _field_type(fspace) == HdivField && !all(_is_raviart_thomas, values(fspace.ref_fes))
+  if _field_type(fspace) == HdivField && !all(_is_raviart_thomas, fspace.ref_fes)
     throw(ArgumentError("Assembly for Hdiv fields requires a function space with RaviartThomas elements"))
   end
   return nothing
 end
 
-_is_raviart_thomas(ref_fe) =
-  ReferenceFiniteElements.polynomial_type(ReferenceFiniteElements.element(ref_fe)) === RaviartThomas
+_is_raviart_thomas(ref_fe) = ref_fe.cell_interps isa HdivInterpolants
 
 function num_entities_per_element(fspace::FunctionSpace, b::Int)
   return num_entities_per_element(fspace.dof_conns, b)
