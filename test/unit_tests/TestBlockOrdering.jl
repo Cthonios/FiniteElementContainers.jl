@@ -93,7 +93,7 @@ function test_block_ordering_mesh_and_fspace(path)
   # ["b1","b2","b3"] while `num_elements(V, b)` read [3, 2, 1].
   @test block_names(V) == BLOCK_NAMES
   @test [num_elements(V, b) for b in 1:length(BLOCK_NAMES)] == BLOCK_SIZES
-  @test collect(keys(V.ref_fes)) == Symbol.(BLOCK_NAMES)
+  @test length(V.ref_fes) == length(BLOCK_NAMES)
   for (b, name) in enumerate(BLOCK_NAMES)
     @test num_elements(V, b) == size(mesh.element_conns[name], 2)
   end

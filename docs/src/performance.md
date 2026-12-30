@@ -10,11 +10,11 @@ of 100 load steps, and the residual and stiffness assembly on their own.
 
 In short:
 
-- Once compiled, the in-place kernels of this package ran 100 steps the fastest on all three meshes: 16% less time than FinEtools on the smallest and 9% less
+- Once compiled, the in-place kernels of this package ran 100 steps the fastest on all three meshes: 17% less time than FinEtools on the smallest and 7% less
   on the largest. The default kernels are about level with FinEtools.
-- This package takes 7 to 8 seconds to load and compile, against about 4 for FinEtools and LowLevelFEM. In a short run that matters more than the run time.
+- This package takes about 7 seconds to load and compile, against about 4 for FinEtools and LowLevelFEM. In a short run that matters more than the run time.
 - Assembly in this package allocates nothing, but the package **holds the most memory of all**: 7 times as much as Ferrite.
-- For the four fastest entries, the linear solver takes 66% to 75% of the time on the largest of these meshes, and it is the same for all of them.
+- For the four fastest entries, the linear solver takes 66% to 77% of the time on the largest of these meshes, and it is the same for all of them.
 
 ## The problem
 
@@ -36,8 +36,9 @@ the norms of the final displacements agree to 15 digits, so they solve the same 
 
 "Default" and "in-place" are the two ways to write kernels in this package. [Tutorial 6](tutorials/6_in_place_kernels.md) explains the difference.
 
-The timings ran on one core of an AMD Ryzen 9 9950X with Julia 1.13.5 in December 2026, using Ferrite 1.7.0, FinEtools 8.2.13,
-Gridap 0.20.12 and LowLevelFEM 1.21.1. The complete runs used FiniteElementContainers 0.20.0, and the tables of assembly times and memory held 0.17.1.
+The timings ran on one core of an AMD Ryzen 9 9950X in December 2026. This package was timed last, at 0.20.0 with ReferenceFiniteElements 0.18.0 and Julia 1.13.6.
+The others ran earlier with Julia 1.13.5: Ferrite 1.7.0, FinEtools 8.2.13, Gridap 0.20.12 and LowLevelFEM 1.21.1. They were not timed again,
+so small differences can also come from the Julia version. This package's previous code took 0.4 seconds longer to load with 1.13.6, and its assembly times stayed within 5%.
 
 ## Complete runs of 100 steps
 
@@ -48,8 +49,8 @@ mesh and setup. Nothing was compiled during any of these timings. Each case ran 
 
 | | 8³ | 16³ | 24³ |
 |:--|--:|--:|--:|
-| This package, in-place | 1.22 / 1.23 | 24.3 / 24.4 | 110 / 109 |
-| This package, default | 1.49 / 1.50 | 26.2 / 27.0 | 118 / 116 |
+| This package, in-place | 1.24 / 1.19 | 23.8 / 23.9 | 109 / 115 |
+| This package, default | 1.43 / 1.42 | 25.9 / 25.7 | 116 / 114 |
 | FinEtools | 1.49 / 1.45 | 26.6 / 28.1 | 118 / 122 |
 | Ferrite | 2.39 / 2.35 | 31.3 / 31.0 | 136 / 135 |
 | LowLevelFEM | 3.30 / 3.30 | 43.5 / 43.6 | 178 / 178 |
@@ -64,15 +65,15 @@ The bars show the mean of the two runs. This is the 24³ mesh in seconds. Each r
 
 | | Residual | Stiffness | Linear solver | Other |
 |:--|--:|--:|--:|--:|
-| This package, in-place | 3.4 | 24.0 | 81.9 | 0.2 |
-| This package, default | 7.5 | 27.2 | 82.4 | 0.1 |
+| This package, in-place | 2.6 | 23.2 | 86.0 | 0.1 |
+| This package, default | 6.6 | 26.0 | 82.7 | 0.1 |
 | FinEtools | 4.0 | 33.0 | 83.1 | 0.0 |
 | Ferrite | 5.1 | 40.0 | 89.8 | 0.4 |
 | LowLevelFEM | with stiffness | 95.0 | 82.9 | 0.0 |
 | Gridap | 19.4 | 221.1 | 81.9 | 0.1 |
 
 LowLevelFEM computes the residual and stiffness together, so they can't be separated. "Other" includes reading the mesh, setup and applying the boundary conditions of each step.
-It is part of the totals in the figure, but too small to draw.
+It is part of the totals in the figure, but too small to draw. In one of the two in-place runs the linear solver took 89 seconds instead of 83, which raises that mean.
 A better preconditioner would shorten all of these runs, and would make the differences between the packages matter more.
 
 ### Startup
@@ -82,8 +83,8 @@ all runs, in seconds:
 
 | | Load | Compile | Total |
 |:--|--:|--:|--:|
-| This package, in-place | 1.6 | 5.7 | 7.2 |
-| This package, default | 1.6 | 6.5 | 8.1 |
+| This package, in-place | 1.9 | 5.0 | 6.9 |
+| This package, default | 1.9 | 5.5 | 7.4 |
 | FinEtools | 0.6 | 3.7 | 4.3 |
 | Ferrite | 0.4 | 6.5 | 6.9 |
 | LowLevelFEM | 0.8 | 2.8 | 3.6 |
@@ -109,8 +110,8 @@ This is the best time in milliseconds for one residual, after compilation, over 
 
 | | 8³ | 16³ | 24³ | 32³ |
 |:--|--:|--:|--:|--:|
-| This package, in-place | 0.344 | 2.54 | 8.61 | 20.4 |
-| This package, default | 0.677 | 5.48 | 18.6 | 44.3 |
+| This package, in-place | 0.254 | 1.97 | 6.65 | 15.8 |
+| This package, default | 0.627 | 4.83 | 16.5 | 41.2 |
 | FinEtools | 0.422 | 3.03 | 10.0 | 23.9 |
 | Ferrite | 0.487 | 3.83 | 13.1 | 30.8 |
 | LowLevelFEM | 6.66 | 54.8 | 186 | 475 |
@@ -135,8 +136,8 @@ This is the best time in milliseconds for one stiffness matrix, including buildi
 
 | | 8³ | 16³ | 24³ | 32³ |
 |:--|--:|--:|--:|--:|
-| This package, in-place | 2.61 | 22.9 | 79.2 | 190 |
-| This package, default | 2.92 | 25.8 | 90.1 | 216 |
+| This package, in-place | 2.55 | 22.1 | 77.6 | 185 |
+| This package, default | 2.77 | 24.3 | 86.4 | 205 |
 | FinEtools | 2.72 | 23.0 | 89.3 | 247 |
 | Ferrite | 4.84 | 39.2 | 136 | 321 |
 | LowLevelFEM | 7.66 | 62.9 | 221 | 566 |
@@ -153,7 +154,7 @@ And the memory allocated by each call:
 | LowLevelFEM | 9.6 MiB | 77 MiB | 261 MiB | 619 MiB |
 | Gridap | 0.95 MiB | 0.95 MiB | 0.95 MiB | 0.95 MiB |
 
-LowLevelFEM's times include the residual. On the 16³ mesh FinEtools and the in-place kernels are level.
+LowLevelFEM's times include the residual. On the 16³ mesh FinEtools is within 4% of the in-place kernels.
 
 ## Memory held
 

@@ -686,7 +686,7 @@ end
 function test_map_interpolants()
   mesh = UnstructuredMesh("mesh/square_quad_mesh.g")
   V = FunctionSpace(mesh, H1Field, Lagrange)
-  ref_fe = first(values(V.ref_fes))
+  ref_fe = first(V.ref_fes)
   X_el = SVector{8, Float64}(0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 0.0, 1.0)
   for q in 1:num_cell_quadrature_points(ref_fe)
     interps = map_interpolants(ref_fe, X_el, q)

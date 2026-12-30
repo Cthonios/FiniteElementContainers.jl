@@ -135,19 +135,21 @@ cd examples/app
 ./build/bin/my_app --input-file input-file.toml --log-file log.log
 ```
 
-`make.jl` needs `JuliaC` in your global environment. With Julia 1.13 on Linux the executable is 33 MB, and 215 MB with the libraries bundled next to it.
+`make.jl` needs `JuliaC` in your global environment. With Julia 1.13 on Linux the executable is 35 MB, and 215 MB with the libraries bundled next to it.
 
 Trimming only works if the compiler can infer every call that is reachable from `main`. In practice:
 
 | Instead of | Use |
 |:--|:--|
-| `FunctionSpace(mesh, H1Field, Lagrange)` | `FunctionSpace{true}(mesh, H1Field, Lagrange)` |
+| `FunctionSpace(mesh, H1Field, Lagrange)` | `FunctionSpace(mesh, H1Field, Lagrange, supported_elements(Val(D)))`, or only the elements that you need, e.g. `(Quad{Lagrange, 1}(),)` |
 | `DofManager(u)`, `SparseMatrixAssembler(u)` | `DofManager{false}(u)`, `SparseMatrixAssembler{SPT, false, false}(dof)` with `SPT = FiniteElementContainers.CSCMatrix()` |
+| `BlockSparseMatrixAssembler((u, p))` | `BlockSparseMatrixAssembler{SPT, false}((DofManager{false}(u), DofManager{false}(p)))` |
+| `foreach` over the fields in an in-place method of a coupled physics | `map` |
 | a physics and a `NamedTuple` of properties | `Dict{String, MyPhysics}` and `Dict{String, Vector{Float64}}`, keyed by block |
 | Julia functions chosen at run time | [Expressions](@ref), which are parsed at run time but have one concrete type |
 | `PostProcessor(mesh, file, u)` | `PostProcessor{ET}(...)` with a concrete Exodus database type |
 
-`examples/app/src/MyApp.jl` shows each of these.
+`examples/app/src/MyApp.jl` shows these for a single field.
 
 !!! tip "Running on another machine"
     The build scripts set `rpath = "@bundle"` and an `output_dir`, which makes the executable use the libraries in `build/` instead of those of the

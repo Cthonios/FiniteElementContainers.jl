@@ -381,15 +381,7 @@ function _setup_sideset(mesh, dof, bc)
 
   # setup cache and connectivity
   fspace = function_space(dof)
-  nqs = -1 * ones(Int, MAX_BLOCKS)
-  foreach_block(fspace) do ref_fe, b
-    if b == block_id
-      nq = num_surface_quadrature_points(ref_fe)
-      nqs[b] = nq
-    end
-  end
-  index = findfirst(x -> x != -1, nqs)
-  NQ = nqs[index]
+  NQ = num_surface_quadrature_points(block_reference_element(fspace, block_id))
   ND = size(dof, 1)
 
   # need to carefully check this guy

@@ -88,15 +88,14 @@ end
 function test_tetra15_fspace_uses_enriched_basis(path)
   mesh = UnstructuredMesh(path)
   V = FunctionSpace(mesh, H1Field, Lagrange, GaussLegendre)
-  for name in (:lower, :upper)
-    re = V.ref_fes[name]
+  for re in V.ref_fes
     @test re.element == Tet{EnrichedLagrange, 2}()
     @test num_cell_quadrature_points(re) == 14
     @test num_cell_dofs(re) == 15
   end
   # passing the enriched type explicitly is the same request
   V2 = FunctionSpace(mesh, H1Field, EnrichedLagrange, GaussLegendre)
-  @test V2.ref_fes[:lower].element == Tet{EnrichedLagrange, 2}()
+  @test V2.ref_fes[1].element == Tet{EnrichedLagrange, 2}()
   # any other basis is refused
   @test_throws ErrorException FunctionSpace(mesh, H1Field, Hermite, GaussLegendre)
 end
@@ -108,10 +107,10 @@ function test_defaults_are_per_block(path, conns)
   side_nodes = reshape(mesh.sideset_side_nodes["all"], 7, 4)
   @test side_nodes[7, :] == conns[2][[14, 12, 13, 11], 1]
   V = FunctionSpace(mesh, H1Field, Lagrange, GaussLegendre)
-  @test V.ref_fes[:lower].element == Tet{Lagrange, 2}()
-  @test num_cell_quadrature_points(V.ref_fes[:lower]) == 4
-  @test V.ref_fes[:upper].element == Tet{EnrichedLagrange, 2}()
-  @test num_cell_quadrature_points(V.ref_fes[:upper]) == 14
+  @test V.ref_fes[1].element == Tet{Lagrange, 2}()
+  @test num_cell_quadrature_points(V.ref_fes[1]) == 4
+  @test V.ref_fes[2].element == Tet{EnrichedLagrange, 2}()
+  @test num_cell_quadrature_points(V.ref_fes[2]) == 14
 end
 
 @testset "Tetra15" begin

@@ -18,10 +18,12 @@ function assemble_vector_source!(assembler, Uu, p)
 end
 
 function assemble_vector_source!(storage, pattern, dof, Uu, p)
+  fspace = function_space(dof)
+  # other spaces cannot have sources, and their shape functions do not fit the kernel
+  _has_nodal_dofs(fspace) || return nothing
   isempty(p.sources.source_caches) && return nothing
 
   _update_for_assembly!(p, dof, Uu)
-  fspace = function_space(dof)
   U = p.field
   X = coordinates(p)
   sources = p.sources

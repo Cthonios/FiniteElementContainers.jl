@@ -81,7 +81,7 @@ end
 
 function _assemble_vector_block!(
   field,
-  func::Function,
+  func::F,
   b::Int, # block index
   physics::AbstractPhysics,
   t::T, dt::T,
@@ -91,6 +91,7 @@ function _assemble_vector_block!(
   return_type::R;
   gpu_block_size = 256
 ) where {
+  F        <: Function,
   T        <: Number,
   Solution <: FieldOrFields,
   R        <: AssembledReturnType
@@ -111,7 +112,7 @@ end
 
 function _assemble_vector_block!(
   field,
-  func!::Function,
+  func!::F,
   b::Int, # block index
   physics::AbstractPhysics,
   t::T, Δt::T,
@@ -120,6 +121,7 @@ function _assemble_vector_block!(
   X::FieldOrFields, U::Solution, U_old::Solution;
   gpu_block_size = 256, storage_type = AssembledVector()
 ) where {
+  F        <: Function,
   T        <: Number,
   Solution <: FieldOrFields
 }

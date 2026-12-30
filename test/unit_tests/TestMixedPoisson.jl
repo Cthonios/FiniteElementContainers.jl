@@ -37,7 +37,9 @@ function test_l2_function_space()
     V = FunctionSpace(mesh, L2Field, Lagrange; p_degree = 2)
     @test coordinate_connectivity(V, 1) == first(values(mesh.element_conns))[1:4, :]
     @test size(connectivity(V, 1), 1) == 9
-    @test_throws ArgumentError FunctionSpace(mesh, L2Field, Lagrange; is_juliac_safe = true)
+    V_el = FunctionSpace(mesh, L2Field, Lagrange, (Quad{Lagrange, 2}(), Tri{Lagrange, 2}()); p_degree = 2)
+    @test ReferenceFiniteElements.element(only(V_el.ref_fes)) === Quad{Lagrange, 2}()
+    @test V_el.ref_fes[1].cell_interps.N == V.ref_fes[1].cell_interps.N
   end
 end
 

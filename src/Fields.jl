@@ -263,7 +263,7 @@ end
 # unrolled by Base only for n <= 10, and for a larger element (fifteen nodes)
 # it returns a tuple of unknown length, which makes the SVector construction
 # and everything after it in a GPU kernel a dynamic call.
-@inline function connectivity(ref_fe::ReferenceFE, conn_data, e::Int, boffset::Int)
+@inline function connectivity(ref_fe::AbstractReferenceFE, conn_data, e::Int, boffset::Int)
     NNPE = ReferenceFiniteElements.num_cell_dofs(ref_fe)
     base = boffset + (e - 1) * NNPE
     data = ntuple(i -> conn_data[base + i - 1], Val(NNPE))
@@ -271,7 +271,7 @@ end
 end
 
 # GPU safe
-@inline function surface_connectivity(ref_fe::ReferenceFE, conn_data, side::Int, e::Int, boffset::Int)
+@inline function surface_connectivity(ref_fe::AbstractReferenceFE, conn_data, side::Int, e::Int, boffset::Int)
     # Stride through conn_data using the VOLUME element DOF count, not the surface element's.
     # The connectivity array is packed with NNPE_vol entries per element; using NNPE_surf as
     # the stride reads from the wrong position for element e > 1.

@@ -1,7 +1,7 @@
-FEC default	hex16	held	124700512
-FEC default	hex16	rss_peak	980283392
-FEC in-place	hex16	held	124696496
-FEC in-place	hex16	rss_peak	958050304
+FEC default	hex16	held	124725528
+FEC default	hex16	rss_peak	1037426688
+FEC in-place	hex16	held	124725608
+FEC in-place	hex16	rss_peak	1023246336
 Ferrite	hex16	held	19241936
 Ferrite	hex16	rss_peak	765304832
 Gridap	hex16	held	38180568
@@ -10,10 +10,10 @@ FinEtools	hex16	held	72754392
 FinEtools	hex16	rss_peak	879333376
 LowLevelFEM	hex16	held	43249792
 LowLevelFEM	hex16	rss_peak	844017664
-FEC default	hex24	held	431348672
-FEC default	hex24	rss_peak	1293242368
-FEC in-place	hex24	held	431348672
-FEC in-place	hex24	rss_peak	1286991872
+FEC default	hex24	held	431395048
+FEC default	hex24	rss_peak	1359020032
+FEC in-place	hex24	held	431403080
+FEC in-place	hex24	rss_peak	1340190720
 Ferrite	hex24	held	63513248
 Ferrite	hex24	rss_peak	834461696
 Gridap	hex24	held	132540640
@@ -22,10 +22,10 @@ FinEtools	hex24	held	246573272
 FinEtools	hex24	rss_peak	1262006272
 LowLevelFEM	hex24	held	145981376
 LowLevelFEM	hex24	rss_peak	1202769920
-FEC default	hex32	held	1034942784
-FEC default	hex32	rss_peak	1922568192
-FEC in-place	hex32	held	1034942784
-FEC in-place	hex32	rss_peak	1897029632
+FEC default	hex32	held	1035047544
+FEC default	hex32	rss_peak	2004516864
+FEC in-place	hex32	held	1035047544
+FEC in-place	hex32	rss_peak	1992253440
 Ferrite	hex32	held	148066896
 Ferrite	hex32	rss_peak	995123200
 Gridap	hex32	held	318579648

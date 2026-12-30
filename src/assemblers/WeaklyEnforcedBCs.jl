@@ -52,8 +52,8 @@ function _assemble_block_vector_weakly_enforced_bc!(storage, ::FunctionSpace, b,
 end
 
 function _assemble_block_vector_weakly_enforced_bc!(
-  storage, fspace::FunctionSpace{B, FT}, b, cache, ref_fe, U, X
-) where {B, FT <: HcurlOrHdivField}
+  storage, fspace::FunctionSpace{FT}, b, cache, ref_fe, U, X
+) where FT <: HcurlOrHdivField
   dofs, nodes, signs = _element_connectivities(fspace, b)
   (; elements, sides, vals) = cache
   fec_foreach(sides; block_size = ASSEMBLE_VECTOR_WEAKLY_ENFORCED_BC_GPU_BLOCK_SIZE) do e

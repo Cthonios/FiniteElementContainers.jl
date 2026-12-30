@@ -415,8 +415,8 @@ end
 
 # function spaces
 function Adapt.adapt_structure(to, fspace::FEC.FunctionSpace)
-  return FEC.FunctionSpace{FEC._is_juliac_safe(fspace), FEC._field_type(fspace)}(
-    fspace.block_names, fspace.block_to_ref_fe_id,
+  return FEC.FunctionSpace{FEC._field_type(fspace)}(
+    fspace.block_names,
     adapt(to, fspace.coords),
     adapt(to, fspace.dof_conns),
     adapt(to, fspace.dof_signs),
@@ -424,7 +424,8 @@ function Adapt.adapt_structure(to, fspace::FEC.FunctionSpace)
     adapt(to, fspace.elem_conns), 
     map(x -> adapt(to, x), fspace.elem_id_maps),
     adapt(to, fspace.node_id_map),
-    map(x -> adapt(to, x), fspace.ref_fes)
+    map(x -> adapt(to, x), fspace.ref_fes),
+    fspace.elements
   )
 end
 

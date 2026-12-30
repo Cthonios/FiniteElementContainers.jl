@@ -267,7 +267,47 @@ function test_block_diagonal_inference()
   @test @inferred(FiniteElementContainers._element_value(type, d)) == d
 end
 
+# executables built with --trim need these types to be inferred
+function test_block_assembler_inference()
+  FEC = FiniteElementContainers
+  quads, tris = p -> Quad{Lagrange, p}(), p -> Tri{Lagrange, p}()
+  h1(mesh, ::Val{P}) where P = FunctionSpace(mesh, H1Field, Lagrange, (quads(P), tris(P)); q_degree = 3)
+  l2(mesh) = FunctionSpace(mesh, L2Field, Lagrange, (quads(0), tris(0)); p_degree = 0, q_degree = 3)
+  mesh = first(_mixed_meshes)
+  mesh_p = @inferred linear_mesh(mesh)
+  vars = (
+    VectorFunction(@inferred(h1(mesh, Val(2))), "displ"),
+    ScalarFunction(@inferred(h1(mesh_p, Val(1))), "pressure"),
+    ScalarFunction(@inferred(l2(mesh)), "theta")
+  )
+  block_asm(dofs, ::Val{T}, ::Val{I}) where {T, I} = BlockSparseMatrixAssembler{T, I}(dofs)
+
+  func = FEC.Expressions.ScalarExpressionFunction{Float64}("0.1 * x + t", ["x", "y", "t"])
+  dbcs = [DirichletBC("displ_x", func; nodeset_name = "left"), DirichletBC("pressure", func; nodeset_name = "top")]
+  psrcs = [PointSourceBC("displ_y", func; nodeset_name = "right")]
+  physics = Dict("quads" => TwoFieldMechanics(), "tris" => TwoFieldMechanics())
+  props = Dict("quads" => [2., 50., 3.], "tris" => [5., 20., 7.])
+  S, V = typeof(func), AT.VFunc{1, Float64}
+  bcs = (
+    ics = InitialCondition{S}[], dirichlet_bcs = dbcs, neumann_bcs = NeumannBC{V}[],
+    periodic_bcs = PeriodicBC{S}[], point_source_bcs = psrcs, robin_bcs = RobinBC{V}[],
+    sources = Source{V}[], times = TimeStepper(0., 1., 1)
+  )
+  params(meshes, asm, physics, props, bcs) = create_parameters(meshes, asm, physics, props; bcs...)
+
+  for n in (2, 3), inplace in (Val(false), Val(true))
+    dofs = map(DofManager{false}, vars[1:n])
+    asm = @inferred block_asm(dofs, Val(FEC.CSCMatrix()), inplace)
+    @test typeof(asm) === typeof(BlockSparseMatrixAssembler(dofs; use_inplace_methods = inplace === Val(true)))
+    p = @inferred params((mesh, mesh_p, mesh)[1:n], asm, physics, props, bcs)
+    @test length(p.field_parameters) == n
+    @test length(p.field_parameters[1].point_source_bcs) == 1
+    @test length(p.field_parameters[2].point_source_bcs) == 0
+  end
+end
+
 @testset "Block assemblers" begin
+  test_block_assembler_inference()
   test_block_diagonal_inference()
   test_linear_mesh()
   test_block_assembler_derivatives()

@@ -46,7 +46,7 @@ functor passed to an assembler) with the element signature
     kernel(physics, ref_fe, x_el, t, dt, u_el, u_el_old, states, props_el)
 
 or, for actions, with `v_el` after `u_el_old`.  `ref_fe` is the block's
-`ReferenceFE`, whose quadrature-point interpolants the kernel reads with
+`TypedReferenceFE`, whose quadrature-point interpolants the kernel reads with
 `_cell_interpolants(ref_fe, q)`, and `states::ElementState` gives the old and
 new state variables of quadrature point `q` through `state_variables(states, q)`.
 The kernel returns the element quantity: the element vector, matrix or
@@ -112,7 +112,7 @@ Called on an assembler, returns the vector assembled by [`assemble_vector!`](@re
 
 # Arguments
 - `physics`: the physics object, whose type selects the method
-- `interps`: reference interpolants, see [`map_interpolants`](@ref)
+- `interps`: reference interpolants, see `map_interpolants`
 - `x_el`: nodal coordinates of the element
 - `t`, `dt`: current time and time step
 - `u_el`, `u_el_old`: element dofs at the current and previous step
@@ -209,131 +209,26 @@ function field_names(::AbstractPhysics{NF, NP, NS}) where {NF, NP, NS}
   return field_names
 end
 
-"""
-    interpolate_field_values(physics, interps, u_el)
+# The number of components of the field is that of the physics, the rest is up to
+# ReferenceFiniteElements
+for f in (
+  :interpolate_field_curls, :interpolate_field_divergences, :interpolate_field_gradients,
+  :interpolate_field_values, :interpolate_field_values_and_gradients
+)
+  @eval begin
+    """
+        $($f)(physics, interps, u_el)
 
-Field values at a quadrature point, an `SVector` with one entry per field.
-`interps` has to come from [`map_interpolants`](@ref).
-"""
-@inline function interpolate_field_values(
-  physics::P, interps::M, U_el::SVector{N, T}
-) where {P <: AbstractPhysics, M <: MappedH1OrL2Interpolants, N, T}
-  U_el = reshape_element_level_field(physics, U_el)
-  return U_el * interps.N
+    The method `$($f)(interps, u_el)` of `ReferenceFiniteElements` for the fields of
+    `physics`. `interps` has to come from `map_interpolants`.
+    """
+    @inline function ReferenceFiniteElements.$f(
+      ::AbstractPhysics{NF, NP, NS}, interps, u_el::AbstractArray
+    ) where {NF, NP, NS}
+      return $f(interps, u_el, Val(NF))
+    end
+  end
 end
-
-"""
-    interpolate_field_values(physics, interps, u_el)
-
-For Hcurl and Hdiv fields each field is a vector. Returns an `NF × ND` `SMatrix` whose rows
-are the values of the fields.
-"""
-@inline function interpolate_field_values(
-  physics::P, interps::M, U_el::SVector{N, T}
-) where {P <: AbstractPhysics, M <: Union{MappedHcurlInterpolants, MappedHdivInterpolants}, N, T}
-  U_el = reshape_element_level_field(physics, U_el)
-  return U_el * interps.N
-end
-
-"""
-    interpolate_field_curls(physics, interps, u_el)
-
-Scalar curls ``∂u_2/∂X_1 - ∂u_1/∂X_2`` of Hcurl fields at a quadrature point, an `SVector`
-with one entry per field.
-"""
-@inline function interpolate_field_curls(
-  physics::P, interps::M, U_el::SVector{N, T}
-) where {P <: AbstractPhysics, M <: MappedHcurlInterpolants, N, T}
-  U_el = reshape_element_level_field(physics, U_el)
-  return U_el * interps.curlN_X
-end
-
-"""
-    interpolate_field_divergences(physics, interps, u_el)
-
-Divergences of Hdiv fields at a quadrature point, an `SVector` with one entry per field.
-"""
-@inline function interpolate_field_divergences(
-  physics::P, interps::M, U_el::SVector{N, T}
-) where {P <: AbstractPhysics, M <: MappedHdivInterpolants, N, T}
-  U_el = reshape_element_level_field(physics, U_el)
-  return U_el * interps.divN_X
-end
-
-"""
-    interpolate_field_gradients(physics, interps, u_el)
-
-Field gradients at a quadrature point, an `NF × ND` `SMatrix` whose rows are the
-gradients of the fields. See [`unpack_field`](@ref) to extract one of them.
-`interps` has to come from [`map_interpolants`](@ref).
-"""
-@inline function interpolate_field_gradients(
-  physics::P, interps::M, U_el::SVector{N, T}
-) where {P <: AbstractPhysics, M <: MappedH1OrL2Interpolants, N, T}
-  U_el = reshape_element_level_field(physics, U_el)
-  return U_el * interps.∇N_X
-end
-
-"""
-    interpolate_field_values_and_gradients(physics, interps, u_el)
-
-The results of [`interpolate_field_values`](@ref) and
-[`interpolate_field_gradients`](@ref) as a tuple.
-"""
-@inline function interpolate_field_values_and_gradients(
-  physics::P, interps::M, U_el::SVector{N, T}
-) where {P <: AbstractPhysics, M <: MappedH1OrL2Interpolants, N, T}
-  U_el = reshape_element_level_field(physics, U_el)
-  return U_el * interps.N, U_el * interps.∇N_X
-end
-
-"""
-    map_interpolants(interps, x_el)
-    map_interpolants(ref_fe, x_el, q)
-
-Map reference element interpolants to the physical element with nodal
-coordinates `x_el`. The result has the fields
-
-- `X_q`: coordinates of the quadrature point
-- `N`: shape function values, one per node
-- `∇N_X`: shape function gradients with respect to `X`, one row per node
-- `JxW`: Jacobian determinant times the quadrature weight
-
-For Hdiv fields `N` has the vector valued shape functions as rows, one per dof, and
-`divN_X` with their divergences takes the place of `∇N_X`. For Hcurl fields it is `curlN_X`
-with their scalar curls.
-
-Use the first form in quadrature point kernels and the second in in-place kernels.
-"""
-@inline function map_interpolants(
-  interps::I, x_el::SVector{NxD, T}
-) where {I <: ReferenceFiniteElements.AbstractInterpolants, NxD, T <: Number}
-  x_el = reshape_element_level_coordinates(interps, x_el)
-  interps = MappedH1OrL2Interpolants(interps, x_el)
-  return interps
-end
-
-# Hcurl and Hdiv dofs are those of the reference element, the assemblers apply the signs of the element
-@inline function map_interpolants(
-  interps::StaticHcurlInterpolants, x_el::SVector{NxD, T}
-) where {NxD, T <: Number}
-  return MappedHcurlInterpolants(interps, reshape_element_level_coordinates(interps, x_el))
-end
-
-@inline function map_interpolants(
-  interps::StaticHdivInterpolants, x_el::SVector{NxD, T}
-) where {NxD, T <: Number}
-  return MappedHdivInterpolants(interps, reshape_element_level_coordinates(interps, x_el))
-end
-
-# TODO to make bcs a little clenaer
-# @inline function map_surface_interpolants(
-#   interps::I, x_el::SVector{NxD, T}
-# ) where {I <: ReferenceFiniteElements.AbstractInterpolants, NxD, T <: Number}
-#   x_el = reshape_element_level_coordinates(interps, x_el)
-#   interps = MappedH1OrL2Interpolants(interps, x_el)
-#   return interps
-# end
 
 # default
 function property_names(::AbstractPhysics{NF, NP, NS}) where {NF, NP, NS}
@@ -343,17 +238,6 @@ function property_names(::AbstractPhysics{NF, NP, NS}) where {NF, NP, NS}
     prop_names = map(x -> "property_$x", 1:NP)
   end
   return prop_names
-end
-
-"""
-$(TYPEDSIGNATURES)
-"""
-@inline function reshape_element_level_coordinates(
-  interps::I, x_el::SVector{NxD, T}
-) where {I <: ReferenceFiniteElements.AbstractInterpolants, NxD, T <: Number}
-  ND = dimension(interps)
-  N = NxD ÷ ND
-  return SMatrix{ND, N, T, NxD}(x_el)
 end
 
 """

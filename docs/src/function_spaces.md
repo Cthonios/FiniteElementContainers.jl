@@ -39,6 +39,28 @@ FiniteElementContainers.block_quadrature_size(V, 1) # quadrature points, element
 For an `H1Field` the polynomial degree has to match the number of nodes per element in the mesh. Setting `p_degree`
 does not add nodes to the mesh. For an `L2Field` it is independent of the mesh, but from degree 2 on you also need a larger `q_degree`.
 
+## Elements
+
+Kernels are compiled for the elements that the mesh has. In [trimmed executables](@ref "Trimmed executables") the mesh is not
+known when they are compiled, so pass the elements that it can have after the type of polynomial, either all that are
+supported in a dimension or only those that you need:
+
+```@example fspace
+V_all = FunctionSpace(mesh, H1Field, Lagrange, supported_elements(Val(2)))
+V_quad = FunctionSpace(mesh, H1Field, Lagrange, (Quad{Lagrange, 1}(),))
+V_all.elements, V_quad.elements
+```
+
+`supported_elements` are the elements of an `H1Field` and, with the default `p_degree`, of an `L2Field`. For the other spaces
+write the elements out. They are of degree 0:
+
+```@example fspace
+V_div = FunctionSpace(mesh, HdivField, RaviartThomas, (Quad{RaviartThomas, 0}(), Tri{RaviartThomas, 0}()))
+V_curl = FunctionSpace(mesh, HcurlField, NedelecFirstKind, (Quad{NedelecFirstKind, 0}(), Tri{NedelecFirstKind, 0}()))
+P_0 = FunctionSpace(mesh, L2Field, Lagrange, (Quad{Lagrange, 0}(), Tri{Lagrange, 0}()); p_degree = 0)
+nothing # hide
+```
+
 ## Coloring
 
 Elements that share a dof must not add to it at the same time. The `coloring` of the function space

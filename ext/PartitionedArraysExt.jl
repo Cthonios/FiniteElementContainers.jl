@@ -111,16 +111,16 @@ struct PFunctionSpace{F, M}
 	fspace::F
 	mesh::M
 
-	function PFunctionSpace(mesh::PUnstructuredMesh, field_type, interp_type; kwargs...)
+	function PFunctionSpace(mesh::PUnstructuredMesh, field_type, interp_type, args...; kwargs...)
 		fspace = map(mesh.mesh) do local_mesh
-			return FunctionSpace(local_mesh, field_type, interp_type; kwargs...)
+			return FunctionSpace(local_mesh, field_type, interp_type, args...; kwargs...)
 		end
 		return new{typeof(fspace), typeof(mesh)}(fspace, mesh)
 	end
 end
 
-function FEC.FunctionSpace(mesh::PUnstructuredMesh, field_type, interp_type; kwargs...)
-	return PFunctionSpace(mesh, field_type, interp_type; kwargs...)
+function FEC.FunctionSpace(mesh::PUnstructuredMesh, field_type, interp_type, args...; kwargs...)
+	return PFunctionSpace(mesh, field_type, interp_type, args...; kwargs...)
 end
 
 const PFunction = FEC.AbstractFunction{<:PFunctionSpace}

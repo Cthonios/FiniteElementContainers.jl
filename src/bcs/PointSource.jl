@@ -239,7 +239,7 @@ struct PointSourceBCs{
       IV = Vector{Int}
       RV = Vector{Float64}
       bc_cache = PointSourceBCContainer{IV, RV}()
-      return new{typeof(bc_funcs), IV, RV}(bc_cache, bc_funcs)
+      return new{typeof(bc_funcs), IV, RV}(bc_cache, bc_funcs, Int[])
     end
 
     for bc in bcs_input
@@ -260,7 +260,7 @@ struct PointSourceBCs{
     end
 
     bc_cache = typeof(bc_caches[1])[]
-    bc_funcs = DirichletBCFunction{F, F, F}[]
+    bc_funcs = PointSourceBCFunction{F}[]
     for (func, ids) in pairs(func_to_ids)
       ids_typed = ids::Vector{Int}
       temp_cache = bc_caches[ids_typed[1]]

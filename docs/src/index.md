@@ -49,7 +49,7 @@ Boundary conditions and sources are written as [Expressions](@ref) in the input 
 - The degree of an ``H^1`` space is that of the mesh. The others use the vertices of the mesh only, so their elements have straight sides.
 - An ``L^2`` space of degree 2 or higher needs a larger `q_degree` than the default. Triangles go up to degree 3.
 - There are no integrals over the sides between elements yet, as discontinuous Galerkin methods need them.
-- [Trimmed executables](@ref) support ``H^1`` only.
+- [Trimmed executables](@ref) support all of them, but no `BlockSparseMatrixAssembler` yet.
 
 [Function spaces](@ref) shows how to create them, and [Boundary conditions](@ref) which conditions each one takes. An ``L^2`` space takes none.
 

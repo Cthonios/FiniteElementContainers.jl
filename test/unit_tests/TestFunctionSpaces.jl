@@ -211,39 +211,61 @@ function test_rigid_body_modes_1d()
   fields = map(fieldnames(typeof(V))) do name
     name == :coords ? H1Field([0. 1. 2. 5.]) : getfield(V, name)
   end
-  V = FunctionSpace{false, H1Field}(fields...)
+  V = FunctionSpace{H1Field}(fields...)
   @test FEC.centroid(V) ≈ [2.]
   @test FEC.rigid_body_modes(V) == ones(1, 4)
 end
 
-function test_juliac_safe_block_reference_element()
-  mesh = UnstructuredMesh("mesh/multi_block_mesh_quad4_tri3.g")
-  V_safe = FunctionSpace{true}(mesh, H1Field, Lagrange)
-  V = FunctionSpace{false}(mesh, H1Field, Lagrange)
-  for b in 1:length(block_names(V))
-    ref_fe = FEC.block_reference_element(identity, V_safe, b)
-    @test ref_fe === V_safe.ref_fes[V_safe.block_to_ref_fe_id[b]]
-    @test typeof(ReferenceFiniteElements.element(ref_fe)) ==
-          typeof(ReferenceFiniteElements.element(FEC.block_reference_element(V, b)))
-    nq = @inferred FEC.block_reference_element(num_cell_quadrature_points, V_safe, b)
-    @test nq == num_cell_quadrature_points(FEC.block_reference_element(V, b))
-    @test FEC.block_quadrature_size(V_safe, b) == FEC.block_quadrature_size(V, b)
-  end
-  @test_throws ErrorException FEC.block_reference_element(V_safe, 1)
-  inactive = length(block_names(V)) + 1
-  @test_throws ErrorException FEC.block_reference_element(identity, V_safe, inactive)
+_given_elements_space(mesh) = FunctionSpace(mesh, H1Field, Lagrange, supported_elements(Val(2)))
+_given_q_degree_space(mesh) =
+  FunctionSpace(mesh, H1Field, Lagrange, supported_elements(Val(2)), GaussLegendre; q_degree = 3)
 
-  blocks_safe = Int[]
+function test_given_elements()
+  mesh = UnstructuredMesh("mesh/multi_block_mesh_quad4_tri3.g")
+  # the types do not depend on the mesh, which executables built with --trim need
+  V_given = @inferred _given_elements_space(mesh)
+  V = FunctionSpace(mesh, H1Field, Lagrange)
+  @test V_given.elements === supported_elements(Val(2))
+  for b in 1:length(block_names(V))
+    ref_fe = @inferred FEC.block_reference_element(V_given, b)
+    @test ref_fe === V_given.ref_fes[b]
+    @test ReferenceFiniteElements.element(ref_fe) ===
+          ReferenceFiniteElements.element(FEC.block_reference_element(V, b))
+    for space in (V_given, V)
+      typed = FEC.block_reference_element(identity, space, b)
+      @test typed isa TypedReferenceFE
+      @test typed.cell_interps === space.ref_fes[b].cell_interps
+    end
+    nq = @inferred FEC.block_reference_element(num_cell_quadrature_points, V_given, b)
+    @test nq == num_cell_quadrature_points(FEC.block_reference_element(V, b))
+    @test FEC.block_quadrature_size(V_given, b) == FEC.block_quadrature_size(V, b)
+  end
+  # the blocks share the type of their reference elements, and that of the space
+  # depends on the different elements but not on the blocks
+  @test V.ref_fes isa Vector && isconcretetype(eltype(V.ref_fes))
+  @test typeof(V.ref_fes) == typeof(V_given.ref_fes)
+  @test Set(V.elements) == Set(map(ReferenceFiniteElements.element, V.ref_fes))
+  @test allunique(V.elements)
+  V_q = @inferred _given_q_degree_space(mesh)
+  V_ref = FunctionSpace(mesh, H1Field, Lagrange, GaussLegendre; q_degree = 3)
+  for (a, b, c) in zip(V_q.ref_fes, V_ref.ref_fes, V.ref_fes)
+    @test a.cell_interps.w == b.cell_interps.w
+    @test length(a.cell_interps.w) != length(c.cell_interps.w)
+  end
+  @test_throws ArgumentError FunctionSpace(mesh, H1Field, Lagrange, (Quad{Lagrange, 1}(),))
+  @test_throws BoundsError FEC.block_reference_element(V_given, length(block_names(V)) + 1)
+
+  blocks_given = Int[]
   blocks = Int[]
-  FEC.foreach_block((ref_fe, b) -> push!(blocks_safe, num_cell_quadrature_points(ref_fe)), V_safe)
+  FEC.foreach_block((ref_fe, b) -> push!(blocks_given, num_cell_quadrature_points(ref_fe)), V_given)
   FEC.foreach_block((ref_fe, b) -> push!(blocks, num_cell_quadrature_points(ref_fe)), V)
-  @test blocks_safe == blocks
+  @test blocks_given == blocks
   @test length(blocks) == length(block_names(V))
 
   # per block physics as a Vector (Dict input) and as a NamedTuple
   nblocks = length(block_names(V))
   for physics in (collect(1:nblocks), NamedTuple{Tuple(Symbol.(block_names(V)))}(Tuple(1:nblocks)))
-    for space in (V_safe, V)
+    for space in (V_given, V)
       seen = Tuple{Int, Int, Int}[]
       FEC._foreach_block(space, physics) do phys, ref_fe, b
         push!(seen, (phys, num_cell_quadrature_points(ref_fe), b))
@@ -253,8 +275,41 @@ function test_juliac_safe_block_reference_element()
   end
 end
 
+# needed for trimmed executables
+_given_l2_space(mesh) = FunctionSpace(mesh, L2Field, Lagrange, supported_elements(Val(2)))
+_given_l2_space_degree_0(mesh) =
+  FunctionSpace(mesh, L2Field, Lagrange, (Quad{Lagrange, 0}(), Tri{Lagrange, 0}()); p_degree = 0)
+_given_hdiv_space(mesh) =
+  FunctionSpace(mesh, HdivField, RaviartThomas, (Quad{RaviartThomas, 0}(), Tri{RaviartThomas, 0}()))
+_given_hdiv_space_3d(mesh) =
+  FunctionSpace(mesh, HdivField, RaviartThomas, (Hex{RaviartThomas, 0}(), Tet{RaviartThomas, 0}()))
+_given_hcurl_space(mesh) = FunctionSpace(
+  mesh, HcurlField, NedelecFirstKind, (Quad{NedelecFirstKind, 0}(), Tri{NedelecFirstKind, 0}())
+)
+
+function test_given_elements_other_spaces()
+  mesh = UnstructuredMesh("mesh/multi_block_mesh_quad4_tri3.g")
+  hex = StructuredMesh("hex", (0., 0., 0.), (1., 1., 1.), (3, 3, 3))
+  for (create, m, V) in (
+    (_given_l2_space, mesh, FunctionSpace(mesh, L2Field, Lagrange)),
+    (_given_l2_space_degree_0, mesh, FunctionSpace(mesh, L2Field, Lagrange; p_degree = 0)),
+    (_given_hdiv_space, mesh, FunctionSpace(mesh, HdivField, RaviartThomas)),
+    (_given_hdiv_space_3d, hex, FunctionSpace(hex, HdivField, RaviartThomas)),
+    (_given_hcurl_space, mesh, FunctionSpace(mesh, HcurlField, NedelecFirstKind))
+  )
+    V_given = @inferred create(m)
+    @test typeof(V_given.ref_fes) == typeof(V.ref_fes)
+    @test map(ReferenceFiniteElements.element, V_given.ref_fes) == map(ReferenceFiniteElements.element, V.ref_fes)
+    @test V_given.dof_conns.data == V.dof_conns.data
+    @test V_given.elem_conns.data == V.elem_conns.data
+    @test V.dof_signs === V_given.dof_signs === nothing || V.dof_signs.data == V_given.dof_signs.data
+  end
+  @test_throws ArgumentError FEC._topology_element(identity, "WEDGE")
+end
+
 @testset "FunctionSpaces" begin
-  test_juliac_safe_block_reference_element()
+  test_given_elements()
+  test_given_elements_other_spaces()
   mesh = _function_space_helper()
   test_bad_interp_type(mesh)
   test_fspace_h1_field(mesh)

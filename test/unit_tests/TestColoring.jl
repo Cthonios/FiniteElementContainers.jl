@@ -134,7 +134,7 @@ function test_atomic_element_vector()
 end
 
 # needed for trimmed executables
-_no_coloring_elem_colors(mesh) = FunctionSpace{true}(mesh, H1Field, Lagrange; coloring = NoColoring).elem_colors
+_no_coloring_elem_colors(mesh) = FunctionSpace(mesh, H1Field, Lagrange, supported_elements(Val(3)); coloring = NoColoring).elem_colors
 
 @testset "Coloring" begin
   @test @inferred(_no_coloring_elem_colors(_coloring_mesh)) isa NoColoring
