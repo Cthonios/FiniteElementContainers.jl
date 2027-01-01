@@ -34,6 +34,7 @@ if "--test-amdgpu-all" in ARGS
     push!(ARGS, "--test-apps")
     push!(ARGS, "--test-gmsh")
     push!(ARGS, "--test-mpi")
+    push!(ARGS, "--test-t8code")
 end
 
 if "--test-cpu-all" in ARGS
@@ -41,6 +42,7 @@ if "--test-cpu-all" in ARGS
     push!(ARGS, "--test-apps")
     push!(ARGS, "--test-gmsh")
     push!(ARGS, "--test-mpi")
+    push!(ARGS, "--test-t8code")
 end
 
 if "--test-cuda-all" in ARGS
@@ -49,11 +51,17 @@ if "--test-cuda-all" in ARGS
     push!(ARGS, "--test-cuda")
     push!(ARGS, "--test-gmsh")
     push!(ARGS, "--test-mpi")
+    push!(ARGS, "--test-t8code")
 end
 
 # the MPI tests are run through PartitionedArrays
 if "--test-mpi" in ARGS
     push!(ARGS, "--test-parrays")
+end
+
+# t8code reads the meshes written by gmsh
+if "--test-t8code" in ARGS
+    push!(ARGS, "--test-gmsh")
 end
 
 if "--ignore-unit-tests" in ARGS
@@ -83,6 +91,10 @@ if "--test-parrays" in ARGS
     @eval using PartitionedArrays
 end
 
+if "--test-t8code" in ARGS
+    @eval using T8code
+end
+
 include("TestUtils.jl")
 
 backends = _get_backends()
@@ -109,4 +121,7 @@ end
 include("unit_tests/TestAppTools.jl")
 if "--test-parrays" in ARGS
     @eval include("ext/TestPartitionedArraysExt.jl")
+end
+if "--test-t8code" in ARGS
+    @eval include("ext/TestT8codeExt.jl")
 end

@@ -2,6 +2,7 @@ using Documenter
 using FiniteElementContainers
 using Gmsh
 using PartitionedArrays
+using T8code
 
 DocMeta.setdocmeta!(
     FiniteElementContainers, :DocTestSetup,
@@ -9,6 +10,7 @@ DocMeta.setdocmeta!(
 )
 gmsh_ext = Base.get_extension(FiniteElementContainers, :GmshExt)
 parrays_ext = Base.get_extension(FiniteElementContainers, :PartitionedArraysExt)
+t8code_ext = Base.get_extension(FiniteElementContainers, :T8codeExt)
 
 # The examples run in a scratch directory holding the files they read
 workdir = mktempdir()
@@ -35,7 +37,7 @@ end
 # Code that should fail the build when it breaks goes in `@example` blocks or
 # `jldoctest`s. `@repl` blocks print exceptions and carry on.
 makedocs(;
-    modules=[FiniteElementContainers, gmsh_ext, parrays_ext],
+    modules=[FiniteElementContainers, gmsh_ext, parrays_ext, t8code_ext],
     authors="Craig M. Hamel <cmhamel32@gmail.com> and contributors",
     repo="https://github.com/Cthonios/FiniteElementContainers.jl/blob/{commit}{path}#{line}",
     sitename="FiniteElementContainers.jl",

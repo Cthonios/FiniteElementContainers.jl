@@ -27,6 +27,7 @@ jobs:
         test_flag:
           - '--test-gmsh'
           - '--test-parrays'
+          - '--test-t8code'
         # only the default tests on the other systems
         include:
           - { version: '1.13', os: macOS-latest, arch: x64, test_flag: '' }

@@ -105,6 +105,61 @@ function FEC.linear_mesh(mesh::PUnstructuredMesh)
 end
 
 #######################################################################
+# Meshes of the T8code extension
+#######################################################################
+"""
+$(TYPEDSIGNATURES)
+Distributed mesh read by Gmsh, which `refine` and `coarsen` keep distributed. t8code only
+works with one rank per process.
+"""
+function FEC.UnstructuredMesh(
+	type::T8codeMesh, file_name::String, num_ranks::Int, ranks::AbstractArray{<:Integer, 1};
+	kwargs...
+)
+	comm = _mpi_comm(ranks)
+	local_mesh = map(_ -> UnstructuredMesh(type, file_name; comm = comm, kwargs...), ranks)
+	mesh = PUnstructuredMesh(local_mesh, file_name, num_ranks, ranks)
+	_complete_set_nodes!(mesh)
+	return mesh
+end
+
+_mpi_comm(ranks::MPIArray) = ranks.comm
+function _mpi_comm(ranks)
+	length(ranks) == 1 && return PartitionedArrays.MPI.COMM_SELF
+	throw(ArgumentError("T8codeMesh cannot have several ranks in one process. Use distribute_with_mpi"))
+end
+
+"""
+$(TYPEDSIGNATURES)
+`elements` and `coarsen_elements` have the ids of the elements of each rank.
+"""
+function FEC.refine(
+	mesh::PUnstructuredMesh, elements = map(m -> m.element_id_map, mesh.mesh);
+	coarsen_elements = map(_ -> Int[], mesh.mesh)
+)
+	local_mesh = map(mesh.mesh, elements, coarsen_elements) do m, refined, coarsened
+		refine(m, refined; coarsen_elements = coarsened)
+	end
+	new_mesh = PUnstructuredMesh(local_mesh, mesh.mesh_file, mesh.num_ranks, mesh.ranks)
+	_complete_set_nodes!(new_mesh)
+	return new_mesh
+end
+
+function FEC.coarsen(mesh::PUnstructuredMesh, elements = map(m -> m.element_id_map, mesh.mesh))
+	return refine(mesh, map(_ -> Int[], mesh.mesh); coarsen_elements = elements)
+end
+
+function FEC.transfer_field!(
+	u_new::PVector, new_mesh::PUnstructuredMesh, u_old::PVector, old_mesh::PUnstructuredMesh
+)
+	consistent!(u_old) |> wait
+	map(transfer_field!, partition(u_new), new_mesh.mesh, partition(u_old), old_mesh.mesh)
+	# removes differences in rounding between the ranks
+	consistent!(u_new) |> wait
+	return u_new
+end
+
+#######################################################################
 # FunctionSpace stuff
 #######################################################################
 struct PFunctionSpace{F, M}
@@ -1099,10 +1154,10 @@ end
 
 function FEC.close(pp::PPostProcessor)
 	map(close, pp.pp)
-	if pp.epu_on_close
+	if pp.epu_on_close && pp.num_ranks > 1
 		PartitionedArrays.barrier(pp.ranks)
 		map_main(pp.ranks) do rank
-			epu(pp.output_file * ".$(pp.num_ranks).$(rank - 1)")
+			epu(_local_mesh_file(pp.output_file, pp.num_ranks, rank))
 		end
 		PartitionedArrays.barrier(pp.ranks)
 	end
@@ -1132,8 +1187,9 @@ function FEC.PostProcessor(
 )
 	num_ranks = mesh.num_ranks
 	pp = map(mesh.mesh, mesh.ranks) do local_mesh, rank
-		output_file_temp = output_file * ".$(num_ranks).$(rank - 1)"
-		return PostProcessor(local_mesh, output_file_temp, args...; kwargs...)
+		# a single file is not a part of a decomposed one, ParaView would look for the others
+		local_file = num_ranks == 1 ? output_file : _local_mesh_file(output_file, num_ranks, rank)
+		return PostProcessor(local_mesh, local_file, args...; kwargs...)
 	end
 	return PPostProcessor(epu_on_close, num_ranks, output_file, pp, mesh.ranks)
 end

@@ -39,6 +39,13 @@ struct ExodusMesh <: AbstractMeshFileType
 end
 struct GmshMesh <: AbstractMeshFileType
 end
+"""
+$(TYPEDEF)
+A mesh read by Gmsh and refined by t8code, see [`refine`](@ref). Requires
+`using Gmsh, T8code`.
+"""
+struct T8codeMesh <: AbstractMeshFileType
+end
 
 # minimum interface to define
 function element_blocks end
@@ -138,6 +145,31 @@ mesh_type(::FileMesh{MeshObj, MeshType}) where {MeshObj, MeshType} = MeshType
 
 # interface to define for FileMesh
 function finalize end
+
+"""
+    refine(mesh, elements; coarsen_elements)
+
+New mesh with the elements with the ids `elements` refined, or all elements if
+these are not given, and those with the ids `coarsen_elements` coarsened. Only
+meshes read with [`T8codeMesh`](@ref) support this.
+"""
+function refine end
+
+"""
+    coarsen(mesh, elements)
+
+New mesh with the elements with the ids `elements` coarsened, or all elements if
+these are not given. The inverse of [`refine`](@ref).
+"""
+function coarsen end
+
+"""
+    transfer_field!(u_new, new_mesh, u_old, old_mesh)
+
+Interpolate the nodal field `u_old` at the nodes of `new_mesh`, which was made from
+`old_mesh` with [`refine`](@ref) or [`coarsen`](@ref), or the other way around.
+"""
+function transfer_field! end
 
 """
 $(TYPEDSIGNATURES)
