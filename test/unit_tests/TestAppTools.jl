@@ -141,28 +141,53 @@ function test_app_yaml_input()
     end
 end
 
-function test_app_generate_build_run()
-    if isdir("MyApp/")
-        rm("MyApp/"; force = true, recursive = true)
-    end
-    AT.generate_app("MyApp")
-    @test isdir("MyApp")
-    @test isfile("MyApp/build.jl")
-    @test isfile("MyApp/Project.toml")
-    @test isdir("MyApp/src")
-    @test isfile("MyApp/src/MyApp.jl")
-    # TODO re-enable after future release
-    # AT.build_app(; path = "MyApp")
-    rm("MyApp"; force = true, recursive = true)
+function test_app_generate()
+    mktempdir() do dir
+        version = pkgversion(FiniteElementContainers)
+        for (trim, backends) in ((true, ["cpu"]), (false, ["cpu"]), (true, ["cpu", "cuda", "mpi", "rocm"]))
+            name = "MyApp$(length(backends))$trim"
+            AT.generate_app(name; backends = backends, dimension = 3, directory = dir, num_fields = 2, trim = trim)
+            path = joinpath(dir, name)
+            @test occursin("trim_mode      = \"$(trim ? "safe" : "no")\"", read(joinpath(path, "build.jl"), String))
+            @test occursin("AT.App{3, 2}(\"$name\")", read(joinpath(path, "src", "$name.jl"), String))
 
-    mkdir("app_dir")
-    AT.generate_app("MyApp"; backends = ["cpu", "cuda", "mpi", "rocm"], directory = "app_dir", trim = true)
-    @test isdir("app_dir/MyApp")
-    @test isfile("app_dir/MyApp/build.jl")
-    @test isfile("app_dir/MyApp/Project.toml")
-    @test isdir("app_dir/MyApp/src")
-    @test isfile("app_dir/MyApp/src/MyApp.jl")
-    rm("app_dir"; force = true, recursive = true)
+            project = AT.TOML.parsefile(joinpath(path, "Project.toml"))
+            @test project["name"] == name
+            @test project["compat"]["FiniteElementContainers"] == "$(version.major).$(version.minor)"
+            @test issubset(keys(project["compat"]), keys(project["deps"]))
+            @test ("CUDA" in keys(project["deps"])) == ("cuda" in backends)
+            sources = get(project, "sources", Dict{String, Any}())
+            @test issubset(keys(sources), keys(project["deps"]))
+            @test isempty(sources) == !trim
+
+            # the example app needs the same pins
+            example = AT.TOML.parsefile(joinpath(pkgdir(FiniteElementContainers), "examples", "app", "Project.toml"))
+            for (jll, source) in sources
+                @test example["sources"][jll] == source
+                @test example["deps"][jll] == project["deps"][jll]
+            end
+        end
+    end
+end
+
+function test_app_build_run()
+    mktempdir() do dir
+        AT.generate_app("MyApp"; directory = dir)
+        path = joinpath(dir, "MyApp")
+        # this version instead of the registered one
+        develop = "using Pkg; Pkg.develop(path = $(repr(pkgdir(FiniteElementContainers))))"
+        # Pkg.test sets a load path without Pkg
+        withenv("JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing) do
+            run(`julia --project=$path -e $develop`)
+            AT.build_app(; path = path)
+        end
+        example = joinpath(pkgdir(FiniteElementContainers), "examples", "app")
+        foreach(f -> cp(joinpath(example, f), joinpath(dir, f)), ("input-file.toml", "poisson.g"))
+        cd(dir) do
+            AT.run_app(["-i", "input-file.toml", "-l", "log.log"]; path = path)
+            @test occursin("Setup complete", read("log.log", String))
+        end
+    end
 end
 
 @testset "AppTools" begin
@@ -170,5 +195,8 @@ end
     test_app_cliarg_parser()
     test_app_toml_input()
     # test_app_yaml_input()
-    test_app_generate_build_run()
+    test_app_generate()
+    if "--test-apps" in ARGS && VERSION >= v"1.12"
+        test_app_build_run()
+    end
 end

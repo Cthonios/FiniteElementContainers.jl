@@ -110,6 +110,14 @@ end
   return JxW * K_q
 end
 
+@inline function FiniteElementContainers.flux_tangent(
+  physics::Poisson, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el
+)
+  (; ∇N_X, JxW) = map_interpolants(interps, x_el)
+  ND = size(∇N_X, 2)
+  return JxW * one(SMatrix{ND, ND, Float64, ND * ND})
+end
+
 @inline function FiniteElementContainers.stiffness!(
   K_el,
   physics::Poisson, ref_fe, X_el, t, dt, props_el, state,

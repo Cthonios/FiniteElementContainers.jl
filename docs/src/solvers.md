@@ -23,8 +23,23 @@ Create them after [`create_parameters`](@ref), because the size of the system de
 | `IterativeLinearSolver(asm, :gmres)` | non-symmetric problems, GPUs |
 
 The second argument of `IterativeLinearSolver` is the name of a method of
-[Krylov.jl](https://jso.dev/Krylov.jl/stable/). There is no preconditioner yet, so hard problems can converge slowly.
-[Tutorial 9](@ref "Tutorial 9: Stokes flow with an iterative solver") shows how to call Krylov.jl with one.
+[Krylov.jl](https://jso.dev/Krylov.jl/stable/). [Tutorial 9](@ref "Tutorial 9: Stokes flow with an iterative solver") shows how to call Krylov.jl directly.
+
+`IterativeLinearSolver` also works with a [`MatrixFreeAssembler`](@ref "Matrix-free products"), and then never forms a matrix.
+
+## Preconditioners
+
+The keyword `preconditioner` is a function that gets the stiffness before each linear solve. These two only need its diagonal and
+products with it, so they work with and without a matrix:
+
+```julia
+const FEC = FiniteElementContainers
+IterativeLinearSolver(asm, :cg; preconditioner = FEC.JacobiPreconditioner)
+IterativeLinearSolver(asm, :cg; preconditioner = K -> FEC.ChebyshevPreconditioner(K; degree = 6))
+```
+
+The Chebyshev preconditioner is for symmetric positive definite problems. It needs fewer iterations than Jacobi, but several products
+in each. You can return any object with a method of `LinearAlgebra.ldiv!(y, P, x)`.
 
 ## Newton's method
 
@@ -73,6 +88,6 @@ It does not apply [initial conditions](@ref "Initial conditions") or update [sta
 
 ```@autodocs
 Modules = [FiniteElementContainers]
-Pages = ["src/Solvers.jl", "integrators/Integrators.jl", "integrators/QuasiStaticIntegrator.jl"]
+Pages = ["src/Solvers.jl", "src/Preconditioners.jl", "integrators/Integrators.jl", "integrators/QuasiStaticIntegrator.jl"]
 Order = [:module, :type, :function]
 ```

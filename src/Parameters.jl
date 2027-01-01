@@ -393,9 +393,20 @@ function _update_for_assembly!(p::AbstractParameters, dof::DofManager, Uu, Vu)
   update_field_unknowns!(p.hvp_scratch_field, dof, Vu)
   # below needs to occur after update_field_unknowns!
   update_field_periodic_bcs!(p.field, p.periodic_bcs)
+  _update_periodic_action_dofs!(p.hvp_scratch_field, dof)
 
   # # Robin BC values need to be updated here to be correct
   # update_bc_values!(p.robin_bcs, p.coords, current_time(p), p.field)
+  return nothing
+end
+
+# A variation is the same on both sides, also if the field has a jump
+function _update_periodic_action_dofs!(V, dof::DofManager)
+  side_as, side_bs = dof.periodic_side_a_dofs, dof.periodic_side_b_dofs
+  V_k = _kernel_field(V)
+  fec_foreach(side_bs) do n
+    V_k[side_bs[n]] = V_k[side_as[n]]
+  end
   return nothing
 end
 

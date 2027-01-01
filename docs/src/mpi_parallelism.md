@@ -86,6 +86,22 @@ update_field_unknowns!(U, dof, Uu)
 stats.solved
 ```
 
+The same without a matrix, where the preconditioner does not depend on the decomposition either:
+
+```@example mpi
+mf_asm = MatrixFreeAssembler(dof)
+mf_p = create_parameters(mesh, mf_asm, physics, create_properties(physics); dirichlet_bcs = dbcs)
+update_bc_values!(mf_p, mf_asm)
+mf_U = create_field(mf_asm)
+update_field_dirichlet_bcs!(mf_U, mf_p)
+assemble_vector!(mf_asm, residual, mf_U, mf_p)
+K_mf = stiffness(mf_asm, mf_U, mf_p)
+P = FiniteElementContainers.ChebyshevPreconditioner(K_mf)
+Uu_mf, stats_mf = cg(K_mf, -residual(mf_asm); M = P, ldiv = true, atol = 1e-12, rtol = 1e-12)
+@assert norm(Uu_mf - Uu) < 1e-8 * norm(Uu) # hide
+stats.niter, stats_mf.niter
+```
+
 For [several fields](@ref "Several fields"), pass the functions and all Dirichlet conditions to
 `BlockSparseMatrixAssembler((u, p), dbcs)`. See `examples/cooks_membrane/script_mpi.jl` in the repository.
 
@@ -151,7 +167,8 @@ distributed evenly again after each change, and the result does not depend on th
 
 - Every part needs elements of every block of the mesh.
 - Periodic boundary conditions raise an `ArgumentError`.
-- Of the Krylov.jl methods, only the conjugate gradient method is set up for distributed vectors.
+- Of the Krylov.jl methods, only the conjugate gradient method is set up for distributed matrices. The operators of a
+  `MatrixFreeAssembler` also work with `bicgstab`, `cr`, `fgmres`, `fom`, `gmres` and `minres`.
 - `IterativeLinearSolver`, `NewtonSolver` and `QuasiStaticIntegrator` need a serial assembler.
 
 ## How it works

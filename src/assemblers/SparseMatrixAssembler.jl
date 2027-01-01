@@ -305,7 +305,7 @@ function update_dofs!(assembler::AbstractAssembler, dirichlet_bcs::DirichletBCs,
     # Skip matrix-pattern update on matrix-free assemblers — _update_dofs!
     # would otherwise rebuild the pattern from scratch and silently flip the
     # assembler back into the matrix-bearing mode.
-    if assembler isa SparseMatrixAssembler && _is_matrix_free(assembler)
+    if _is_matrix_free(assembler)
       # no-op: matrix pattern stays empty
     else
       _update_dofs!(

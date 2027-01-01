@@ -8,6 +8,9 @@ export to_backend
 
 # Assemblers
 export BlockSparseMatrixAssembler
+export MatrixFreeAction
+export MatrixFreeAssembler
+export MatrixFreeOperator
 export SparseMatrixAssembler
 export blocked
 export ByElement
@@ -162,6 +165,8 @@ export unpack_field
 export assemble_diagonal!
 export diagonal
 export energy
+export flux_tangent
+export symmetric_flux_tangent
 export hvp
 export lumped_mass
 export mass
@@ -311,6 +316,7 @@ include("TimeSteppers.jl")
 include("Parameters.jl")
 include("integrals/Integrals.jl")
 # include("solvers/Solvers.jl")
+include("Preconditioners.jl")
 include("Solvers.jl")
 include("integrators/Integrators.jl")
 # TODO figure out how to better integrate this stuff

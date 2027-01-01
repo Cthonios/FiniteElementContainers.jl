@@ -685,3 +685,54 @@ end
   end
   return nothing
 end
+
+"""
+$(TYPEDEF)
+Element level diagonal of a matrix over the entries of an [`ElementVector`](@ref). In-place matrix
+kernels add to it like to an [`ElementMatrix`](@ref), but only the diagonal of a contribution is used.
+"""
+struct ElementDiagonal{V <: ElementVector}
+  values::V
+end
+
+const ElementDiagonalContribution = Union{SVector, SMatrix, AbstractElementMatrixContribution}
+
+@inline _element_diagonal(values) = values
+@inline _element_diagonal(values::ElementVector) = ElementDiagonal(values)
+
+@inline Base.:+(D_el::ElementDiagonal, K_q::ElementDiagonalContribution) = _accumulate_diagonal!(D_el, K_q, +)
+@inline Base.:-(D_el::ElementDiagonal, K_q::ElementDiagonalContribution) = _accumulate_diagonal!(D_el, K_q, -)
+
+@inline function _accumulate_diagonal!(D_el::ElementDiagonal, d_q::SVector{NDOF, T}, op) where {NDOF, T}
+  op(D_el.values, d_q)
+  return D_el
+end
+
+@inline function _accumulate_diagonal!(D_el::ElementDiagonal, K_q::SMatrix{NDOF, NDOF, T, L}, op) where {NDOF, T, L}
+  op(D_el.values, SVector{NDOF, T}(ntuple(i -> K_q[i, i], Val(NDOF))))
+  return D_el
+end
+
+@inline function _accumulate_diagonal!(D_el::ElementDiagonal, c::AbstractElementMatrixContribution, op)
+  NF = _num_fields(c)
+  for a in 1:_num_nodes(c)
+    for i in 1:_num_rows(c)
+      k = c.row_offset + i - c.col_offset
+      if 1 <= k <= _num_cols(c)
+        _add_entry!(D_el.values, NF * (a - 1) + c.row_offset + i, op(_entry(c, a, i, a, k)))
+      end
+    end
+  end
+  return D_el
+end
+
+@inline function _accumulate_diagonal!(D_el::ElementDiagonal, c::ValuesAndValuesContribution{NF, NN}, op) where {NF, NN}
+  (; N, ρ, row_offset, col_offset, ncomponents) = c
+  row_offset == col_offset || return D_el
+  for a in 1:NN
+    for i in 1:ncomponents
+      _add_entry!(D_el.values, NF * (a - 1) + row_offset + i, op(N[a] * ρ * N[a]))
+    end
+  end
+  return D_el
+end

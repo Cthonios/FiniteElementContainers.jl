@@ -79,6 +79,7 @@ function diagonal(asm::AbstractAssembler)
   if _is_condensed(asm.dof)
     return asm.residual_storage.data
   else
+    _fold_periodic_dofs!(asm.residual_storage, asm.dof)
     extract_field_unknowns!(
       asm.residual_unknowns,
       asm.dof,

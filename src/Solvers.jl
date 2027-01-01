@@ -16,8 +16,6 @@ end
 
 abstract type AbstractSolverSettings end
 abstract type AbstractSolver end
-# TODO
-# abstract type AbstractPreconditioner end
 
 abstract type AbstractLinearSolverSettings <: AbstractSolverSettings end
 abstract type AbstractLinearSolver{
@@ -97,11 +95,14 @@ end
 """
 $(TYPEDEF)
 $(TYPEDFIELDS)
-Unpreconditioned Krylov solver. Runs on CPUs and GPUs.
+Krylov solver. Runs on CPUs and GPUs, and with a [`MatrixFreeAssembler`](@ref) never forms a matrix.
 
 Construct it with `IterativeLinearSolver(assembler, method)` after
 [`create_parameters`](@ref), where `method` is the name of a Krylov.jl method,
 e.g. `:cg` for symmetric positive definite problems or `:gmres` otherwise.
+
+The keyword `preconditioner` is a function that is called with the stiffness before every solve
+and returns an object with a method of `ldiv!`, e.g. [`JacobiPreconditioner`](@ref). There is none by default.
 """
 struct IterativeLinearSolver{
     A, P, U, W
@@ -113,14 +114,11 @@ struct IterativeLinearSolver{
     ΔUu::U
     workspace::W
 
-    function IterativeLinearSolver(assembler::AbstractAssembler, solver_sym)
-        # TODO
-        preconditioner = I
-        K = stiffness(assembler)
+    function IterativeLinearSolver(assembler::AbstractAssembler, solver_sym; preconditioner = I)
         R = residual(assembler)
-        ΔUu = similar(R, axes(K, 1))
+        ΔUu = similar(R, _num_system_dofs(assembler.dof))
         fill!(ΔUu, zero(eltype(ΔUu)))
-        workspace = krylov_workspace(Val(solver_sym), K, R)
+        workspace = _krylov_workspace(assembler, solver_sym, R)
         return new{typeof(assembler), typeof(preconditioner), typeof(ΔUu), typeof(workspace)}(
             assembler, preconditioner, 
             IterativeLinearSolverSettings(),
@@ -138,11 +136,22 @@ struct IterativeLinearSolver{
     end
 end
   
-  # TODO specialize for operator like assemblers
+_krylov_workspace(asm::AbstractAssembler, sym, R) = krylov_workspace(Val(sym), stiffness(asm), R)
+
+function _solver_stiffness!(asm::AbstractAssembler, Uu, p)
+    assemble_stiffness!(asm, _default_stiffness_method(_use_inplace_methods(asm)), Uu, p)
+    assemble_matrix_robin_bc!(asm, Uu, p)
+    return stiffness(asm)
+end
+
+_krylov_solve!(workspace, K, R, ::UniformScaling) = krylov_solve!(workspace, K, R)
+function _krylov_solve!(workspace, K, R, preconditioner)
+    return krylov_solve!(workspace, K, R; M = preconditioner(K), ldiv = true)
+end
+
 function solve!(solver::IterativeLinearSolver, Uu, p)
     asm = solver.assembler
     residual_method = _default_residual_method(_use_inplace_methods(solver.assembler))
-    stiffness_method = _default_stiffness_method(_use_inplace_methods(solver.assembler))
     # assemble relevant fields
     @timeit solver.timer "residual assembly" begin
         assemble_vector!(asm, residual_method, Uu, p)
@@ -152,13 +161,10 @@ function solve!(solver::IterativeLinearSolver, Uu, p)
         # update point source bcs
         update_field_bcs!(asm.residual_storage, p.point_source_bcs)
     end
-    @timeit solver.timer "stiffness assembly" begin
-        assemble_stiffness!(asm, stiffness_method, Uu, p)
-        assemble_matrix_robin_bc!(asm, Uu, p)
-    end
+    K = @timeit solver.timer "stiffness assembly" _solver_stiffness!(asm, Uu, p)
     # solve and fetch solution
     @timeit solver.timer "solve" begin
-        krylov_solve!(solver.workspace, stiffness(asm), residual(asm))
+        _krylov_solve!(solver.workspace, K, residual(asm), solver.preconditioner)
     end
     @timeit solver.timer "update solution" begin
         ΔUu = -Krylov.solution(solver.workspace)

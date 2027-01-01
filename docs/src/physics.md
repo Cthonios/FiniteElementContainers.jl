@@ -56,6 +56,7 @@ You only need to write the kernels that you use:
 | `residual` | vector of length `NF * NNPE` | `assemble_vector!` |
 | `stiffness`, `mass` | square matrix of the same size | `assemble_stiffness!`, `assemble_mass!` |
 | `stiffness_action`, `mass_action` | vector, matrix times `v_el` | `assemble_matrix_free_action!` |
+| `flux_tangent` | matrix of size `NF * ND`, the derivative of the flux with respect to ``∇u`` | `stiffness` of a [`MatrixFreeAssembler`](@ref "Stored tangents") |
 | `lumped_mass` | vector | `assemble_lumped_mass!` |
 
 `NNPE` is the number of nodes per element. The solvers of this package need `residual` and `stiffness`.

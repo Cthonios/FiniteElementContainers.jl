@@ -7,15 +7,18 @@ import KernelAbstractions as KA
 
 # assemblers
 function Adapt.adapt_structure(to, asm::FEC.MatrixFreeAssembler)
-    return FEC.MatrixFreeAssembler(
-        adapt(to, asm.dof),
-        adapt(to, asm.vector_pattern),
-        adapt(to, asm.constraint_storage),
-        adapt(to, asm.residual_storage),
-        adapt(to, asm.residual_unknowns),
-        adapt(to, asm.stiffness_action_storage),
-        adapt(to, asm.stiffness_action_unknowns)
-    )
+  return FEC.MatrixFreeAssembler{FEC._is_condensed(asm.dof), FEC._use_inplace_methods(asm)}(
+    adapt(to, asm.dof),
+    adapt(to, asm.vector_pattern),
+    adapt(to, asm.constraint_storage),
+    adapt(to, asm.residual_storage),
+    adapt(to, asm.residual_unknowns),
+    adapt(to, asm.scalar_quadrature_storage),
+    adapt(to, asm.stiffness_action_storage),
+    adapt(to, asm.stiffness_action_unknowns),
+    asm.mass_operator, asm.stiffness_operator,
+    adapt(to, asm.tangent_storage)
+  )
 end
 
 _adapts_to_host(to) = KA.get_backend(adapt(to, zeros(Int32, 1))) isa KA.CPU
