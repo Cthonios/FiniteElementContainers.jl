@@ -429,7 +429,8 @@ end
 
 # the diagonal of (s * s') .* K is the diagonal of K
 @inline function _element_storage(::AssembledDiagonal, storage, ref_fe, U, dofs_e, signs_e, e)
-  return _element_storage(AssembledVector(), storage, ref_fe, U, dofs_e, _no_signs(signs_e), e)
+  values = _element_storage(AssembledVector(), storage, ref_fe, U, dofs_e, _no_signs(signs_e), e)
+  return _element_diagonal(values)
 end
 @inline _no_signs(signs) = nothing
 @inline _no_signs(signs::Tuple) = map(_no_signs, signs)
@@ -485,6 +486,21 @@ function hessian(asm::AbstractAssembler)
   return stiffness(asm)
 end
 
+# Adds the values of the periodic side b dofs to those of side a. They are then set to
+# zero, so that it can be called again.
+function _fold_periodic_dofs!(storage, dof::DofManager)
+  side_as, side_bs = dof.periodic_side_a_dofs, dof.periodic_side_b_dofs
+  storage_k = _kernel_field(storage)
+  # atomic since corners can have several side b dofs for one side a dof
+  fec_foreach(side_as) do n
+    fec_atomic_add!(storage_k, side_as[n], storage_k[side_bs[n]])
+  end
+  fec_foreach(side_bs) do n
+    storage_k[side_bs[n]] = zero(eltype(storage_k))
+  end
+  return nothing
+end
+
 # new approach requiring access to the v that makes Hv
 """
 $(TYPEDSIGNATURES)
@@ -496,6 +512,7 @@ function hvp(asm::AbstractAssembler, v)
     )
     return asm.stiffness_action_storage.data
   else
+    _fold_periodic_dofs!(asm.stiffness_action_storage, asm.dof)
     extract_field_unknowns!(
       asm.stiffness_action_unknowns,
       asm.dof,
@@ -538,17 +555,7 @@ function residual(asm::AbstractAssembler)
       )
       return asm.residual_storage.data
     else
-      # need to adjust for PBCs
-      dof = asm.dof
-      side_as = dof.periodic_side_a_dofs
-      side_bs = dof.periodic_side_b_dofs
-      res_storage = _kernel_field(asm.residual_storage)
-      fec_foreach(side_as) do n
-        # still need this lock to be safe in the case where we hit
-        # corner nodes potentially. Without it, simple regression tests fail
-        fec_atomic_add!(res_storage, side_as[n], res_storage[side_bs[n]])
-      end
-
+      _fold_periodic_dofs!(asm.residual_storage, asm.dof)
       extract_field_unknowns!(
         asm.residual_unknowns, 
         asm.dof, 
@@ -672,6 +679,8 @@ end
 include("SparsityPatterns.jl")
 
 # types
+include("MatrixFreeOperator.jl")
+include("MatrixFreeAction.jl")
 include("MatrixFreeAssembler.jl")
 include("SparseMatrixAssembler.jl")
 include("BlockMatrixAssemblers.jl")

@@ -211,6 +211,16 @@ end
   return JxW * G_q * K_q * G_q'
 end
 
+@inline function FiniteElementContainers.flux_tangent(
+  physics::Mechanics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el
+)
+  interps = map_interpolants(interps, x_el)
+  ∇u_q = interpolate_field_gradients(physics, interps, u_el)
+  ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
+  A_q = hessian(z -> strain_energy(z, state_old_q, props_el, dt), ∇u_q)
+  return interps.JxW * extract_stiffness(physics.formulation, A_q)
+end
+
 @inline function FiniteElementContainers.stiffness!(
   K_el,
   physics::Mechanics, ref_fe, X_el, t, dt, props_el, state,

@@ -5,6 +5,7 @@ using DocStringExtensions
 using Exodus
 using FiniteElementContainers
 using Krylov
+using LinearAlgebra
 using PartitionedArrays
 using SparseArrays: nonzeros
 
@@ -749,8 +750,15 @@ Base.@propagate_inbounds function _stacked_getindex(i, field, fields...)
 	return i <= length(field) ? field[i] : _stacked_getindex(i - length(field), fields...)
 end
 
-function _pack_residual!(R_own, local_asm, own_to_field, snd_field, buffer_snd)
-	storage = _stacked(local_asm.residual_storage)
+function _pack_residual!(R_own, local_asm, args...)
+	return _pack_field!(R_own, _stacked(local_asm.residual_storage), args...)
+end
+
+function _pack_action!(R_own, local_asm, args...)
+	return _pack_field!(R_own, local_asm.stiffness_action_storage, args...)
+end
+
+function _pack_field!(R_own, storage, own_to_field, snd_field, buffer_snd)
 	@inbounds for k in eachindex(own_to_field)
 		R_own[k] = storage[own_to_field[k]]
 	end
@@ -877,7 +885,9 @@ end
 #######################################################################
 # Assembler
 #######################################################################
-struct PSparseMatrixAssembler{A, D, K, KP, R, RO, RP}
+abstract type AbstractPAssembler end
+
+struct PSparseMatrixAssembler{A, D, K, KP, R, RO, RP} <: AbstractPAssembler
 	local_assemblers::A
 	dof::D
 	stiffness::K
@@ -953,7 +963,7 @@ function _distributed_assembler(local_assemblers, dof, Is, Js, entries)
 	)
 end
 
-function FEC._use_inplace_methods(asm::PSparseMatrixAssembler)
+function FEC._use_inplace_methods(asm::AbstractPAssembler)
 	return FEC._use_inplace_methods(PartitionedArrays.getany(asm.local_assemblers))
 end
 
@@ -964,18 +974,18 @@ function FEC.assemble_stiffness!(asm::PSparseMatrixAssembler, func::F, u, p) whe
 	return nothing
 end
 
-function FEC.assemble_vector!(asm::PSparseMatrixAssembler, func::F, u, p) where F <: Function
+function FEC.assemble_vector!(asm::AbstractPAssembler, func::F, u, p) where F <: Function
 	_foreach_part(asm.local_assemblers, partition(u), p.local_parameters) do local_asm, local_u, local_p
 		assemble_vector!(local_asm, func, local_u, local_p)
 	end
 	return nothing
 end
 
-function FEC.create_field(asm::PSparseMatrixAssembler)
+function FEC.create_field(asm::AbstractPAssembler)
 	return create_field(asm.dof)
 end
 
-function FEC.create_unknowns(asm::PSparseMatrixAssembler)
+function FEC.create_unknowns(asm::AbstractPAssembler)
 	return create_unknowns(asm.dof)
 end
 
@@ -984,15 +994,20 @@ $(TYPEDSIGNATURES)
 Assembles the residual into a cached ```PVector``` which is returned.
 The same object is updated in place on every call.
 """
-function FEC.residual(asm::PSparseMatrixAssembler)
+function FEC.residual(asm::AbstractPAssembler)
+	_sum_to_owners!(_pack_residual!, asm.residual_own, asm)
+	return asm.residual
+end
+
+function _sum_to_owners!(pack!::F, R_own, asm) where F <: Function
 	plan = asm.residual_plan
 	_foreach_part(
-		_pack_residual!, asm.residual_own, asm.local_assemblers,
+		pack!, R_own, asm.local_assemblers,
 		asm.dof.own_unknown_to_field, plan.snd_field, plan.exchange.buffer_snd
 	)
 	_ghost_exchange!(plan.exchange)
-	_foreach_part(_unpack_residual!, asm.residual_own, plan.rcv_own, plan.exchange.buffer_rcv)
-	return asm.residual
+	_foreach_part(_unpack_residual!, R_own, plan.rcv_own, plan.exchange.buffer_rcv)
+	return nothing
 end
 
 """
@@ -1013,6 +1028,85 @@ function FEC.stiffness(asm::PSparseMatrixAssembler)
 end
 
 #######################################################################
+# Matrix-free assembler
+#######################################################################
+struct PMatrixFreeAssembler{A, D, M, K, V, R, RO, RP} <: AbstractPAssembler
+	local_assemblers::A
+	dof::D
+	mass_operator::M
+	stiffness_operator::K
+	action_field::V
+	residual::R
+	residual_own::RO
+	residual_plan::RP
+end
+
+"""
+$(TYPEDSIGNATURES)
+Distributed [`MatrixFreeAssembler`](@ref). Products with its operators update the ghosts of
+the vector, and send the sums at ghost dofs to their owners like `residual`.
+"""
+function FEC.MatrixFreeAssembler(dof::PDofManager; kwargs...)
+	local_assemblers = map(dof.local_dof_managers) do local_dof
+		MatrixFreeAssembler(local_dof; kwargs...)
+	end
+	local_asm = PartitionedArrays.getany(local_assemblers)
+	R = create_unknowns(dof)
+	return PMatrixFreeAssembler(
+		local_assemblers, dof, local_asm.mass_operator, local_asm.stiffness_operator, create_field(dof),
+		R, own_values(R), ResidualPlan(dof.field_to_unknown, dof.solution_partition)
+	)
+end
+
+function FEC._num_system_dofs(dof::PDofManager)
+	return PartitionedArrays.getany(map(global_length, dof.solution_partition))
+end
+
+FEC.stiffness(asm::PMatrixFreeAssembler, U, p) = MatrixFreeAction(asm.stiffness_operator, asm, U, p)
+FEC.mass(asm::PMatrixFreeAssembler, U, p) = MatrixFreeAction(asm.mass_operator, asm, U, p)
+
+for F in (:Function, :(FEC.StoredTangentKernel))
+	@eval function FEC._setup_operator!(asm::PMatrixFreeAssembler, func::$F, U, p)
+		_foreach_part(asm.local_assemblers, partition(U), p.local_parameters) do local_asm, local_u, local_p
+			FEC._setup_operator!(local_asm, func, local_u, local_p)
+		end
+		return nothing
+	end
+end
+
+const PMatrixFreeAction = MatrixFreeAction{<:MatrixFreeOperator, <:PMatrixFreeAssembler}
+
+function LinearAlgebra.mul!(y::PVector, A::PMatrixFreeAction, x::PVector)
+	(; assembler, operator) = A
+	V = assembler.action_field
+	update_field_unknowns!(V, assembler.dof, x)
+	_foreach_part(
+		assembler.local_assemblers, partition(A.Uu), partition(V), A.p.local_parameters
+	) do local_asm, local_u, local_v, local_p
+		FEC._assemble_operator_action!(local_asm, operator.func, local_u, local_v, local_p)
+	end
+	_sum_to_owners!(_pack_action!, own_values(y), assembler)
+	return y
+end
+
+function FEC._diagonal!(d::PVector, A::PMatrixFreeAction)
+	(; assembler, operator) = A
+	_foreach_part(assembler.local_assemblers, partition(A.Uu), A.p.local_parameters) do local_asm, local_u, local_p
+		FEC._assemble_operator_diagonal!(local_asm, operator.diagonal_func, local_u, local_p)
+	end
+	_sum_to_owners!(_pack_action!, own_values(d), assembler)
+	return d
+end
+
+# by global ids, so that the preconditioner only depends on the numbering
+function FEC._fill_start_vector!(v::PVector)
+	map(own_values(v), partition(axes(v, 1))) do vals, indices
+		vals .= FEC._start_value.(own_to_global(indices))
+	end
+	return v
+end
+
+#######################################################################
 # Parameters
 #######################################################################
 struct PParameters{P}
@@ -1021,7 +1115,7 @@ end
 
 function FEC.create_parameters(
 	mesh::PUnstructuredMesh,
-	asm::PSparseMatrixAssembler,
+	asm::AbstractPAssembler,
 	physics,
 	props;
 	times = nothing,
@@ -1077,7 +1171,7 @@ function FEC.update_time!(p::PParameters)
 	return nothing
 end
 
-function FEC.update_bc_values!(p::PParameters, asm::PSparseMatrixAssembler)
+function FEC.update_bc_values!(p::PParameters, asm::AbstractPAssembler)
 	map(p.local_parameters, asm.local_assemblers) do local_p, local_asm
 		update_bc_values!(local_p, local_asm)
 	end
@@ -1107,8 +1201,12 @@ end
 # Sides belong to the rank that owns their element, so each rank adds its own
 # sides into its local storage and the residual and stiffness plans send the
 # contributions on shared nodes to their owners.
-for f in (:assemble_vector_neumann_bc!, :assemble_vector_robin_bc!, :assemble_matrix_robin_bc!)
-	@eval function FEC.$f(asm::PSparseMatrixAssembler, u, p::PParameters)
+for (f, type) in (
+	(:assemble_vector_neumann_bc!, :AbstractPAssembler),
+	(:assemble_vector_robin_bc!, :AbstractPAssembler),
+	(:assemble_matrix_robin_bc!, :PSparseMatrixAssembler)
+)
+	@eval function FEC.$f(asm::$type, u, p::PParameters)
 		_foreach_part(asm.local_assemblers, partition(u), p.local_parameters) do local_asm, local_u, local_p
 			FEC.$f(local_asm, local_u, local_p)
 		end
@@ -1139,6 +1237,16 @@ function Krylov.CgWorkspace(A::PSparseMatrix, b::PVector)
     workspace = CgWorkspace{T, FC, S}(m, n, Δx, x, r, npc_dir, p, Ap, z, false, stats)
     workspace.stats.allocation_timer = start_allocation_time |> Krylov.ktimer
     return workspace
+end
+
+# the vectors cannot be created from their type and length
+for workspace in (
+	:BicgstabWorkspace, :CgWorkspace, :CrWorkspace, :FgmresWorkspace,
+	:FomWorkspace, :GmresWorkspace, :MinresWorkspace
+)
+	@eval function Krylov.$workspace(::PMatrixFreeAction, b::PVector; kwargs...)
+		return Krylov.$workspace(KrylovConstructor(b); kwargs...)
+	end
 end
 
 #######################################################################

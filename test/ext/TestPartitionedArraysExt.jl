@@ -250,6 +250,74 @@ function test_partitioned_against_serial(
     return nothing
 end
 
+# the operators against the serial matrices, and solves with them
+function test_partitioned_matrix_free(ranks, dir, mesh_name, physics, make_u, dbcs; inplace, robin_bcs = RobinBC[], kwargs...)
+    bc_kwargs = (; dirichlet_bcs = dbcs, robin_bcs = robin_bcs)
+    mesh_file = joinpath(dir, mesh_name)
+    props = create_properties(physics)
+
+    mesh_s = UnstructuredMesh(mesh_file)
+    asm_s = SparseMatrixAssembler(make_u(FunctionSpace(mesh_s, H1Field, Lagrange)))
+    p_s = create_parameters(mesh_s, asm_s, physics, props; bc_kwargs...)
+    update_bc_values!(p_s, asm_s)
+    h(g) = 1.e-3 * sin(0.37 * g)
+    Uu_s = h.(asm_s.dof.unknown_dofs)
+    assemble_stiffness!(asm_s, stiffness, Uu_s, p_s)
+    FiniteElementContainers.assemble_matrix_robin_bc!(asm_s, Uu_s, p_s)
+    assemble_mass!(asm_s, mass, Uu_s, p_s)
+    K_s, M_s = copy(stiffness(asm_s)), copy(mass(asm_s))
+
+    mesh = UnstructuredMesh(mesh_file, length(ranks), ranks)
+    dof = DofManager(make_u(FunctionSpace(mesh, H1Field, Lagrange)), dbcs)
+    asm = MatrixFreeAssembler(dof; use_inplace_methods = inplace, kwargs...)
+    p = create_parameters(mesh, asm, physics, props; bc_kwargs...)
+    update_bc_values!(p, asm)
+    U, Uu = create_field(asm), create_unknowns(asm)
+    map(own_values(Uu), dof.own_unknown_to_field, dof.field_partition) do vals, o2f, indices
+        vals .= h.(local_to_global(indices)[o2f])
+    end
+    update_field_dirichlet_bcs!(U, p)
+    update_field_unknowns!(U, dof, Uu)
+    perm = _serial_to_distributed_unknowns(dof, mesh_s, asm_s.dof, num_fields(dof.var))
+
+    K, M = @inferred(stiffness(asm, U, p)), @inferred(mass(asm, U, p))
+    for (A, A_s) in ((K, K_s), (M, M_s), (K, K_s))
+        @test size(A) == size(A_s)
+        @test collect(A * Uu)[perm] ≈ A_s * Uu_s
+        @test collect(mul!(copy(Uu), A, Uu, 2., -3.))[perm] ≈ 2. .* (A_s * Uu_s) .- 3. .* Uu_s
+        @test collect(diag(A))[perm] ≈ diag(A_s)
+    end
+
+    b = K * Uu
+    for (method, A, P) in (
+        (:cg, M, FiniteElementContainers.JacobiPreconditioner(M)),
+        (:gmres, K, FiniteElementContainers.JacobiPreconditioner(K)),
+        (:bicgstab, K, FiniteElementContainers.JacobiPreconditioner(K))
+    )
+        rhs = A === K ? b : A * Uu
+        x, stats = krylov_solve(Val(method), A, rhs; M = P, ldiv = true, atol = 0., rtol = 1.e-12, itmax = 2000)
+        @test stats.solved
+        @test collect(x)[perm] ≈ Uu_s rtol = 1.e-6
+    end
+    return asm, p, U, K, K_s, b, perm, Uu_s
+end
+
+function test_partitioned_chebyshev(ranks, dir)
+    dbcs = DirichletBC[DirichletBC("u", (_, _) -> 0.; nodeset_name = "boundary")]
+    _, _, _, K, K_s, b, perm, Uu_s = test_partitioned_matrix_free(
+        ranks, dir, "square.g", Poisson((X, _) -> X[1]), V -> ScalarFunction(V, "u"), dbcs; inplace = false
+    )
+    P = FiniteElementContainers.ChebyshevPreconditioner(K)
+    λ = maximum(real, eigvals(Diagonal(1 ./ diag(K_s)) * Matrix(K_s)))
+    @test λ <= P.λ_max <= 1.15 * λ
+    jacobi = FiniteElementContainers.JacobiPreconditioner(K)
+    x, stats = cg(K, b; M = P, ldiv = true, atol = 0., rtol = 1.e-10)
+    _, stats_jacobi = cg(K, b; M = jacobi, ldiv = true, atol = 0., rtol = 1.e-10)
+    @test stats.solved && stats.niter < stats_jacobi.niter
+    @test collect(x)[perm] ≈ Uu_s rtol = 1.e-6
+    return nothing
+end
+
 # global ids of the dofs of both fields, the same for serial and distributed
 function _stacked_field_gids(meshes, dofs)
     n_u = num_fields(dofs[1].var) * Int(maximum(meshes[1].node_id_map))
@@ -819,6 +887,23 @@ function test_partitioned_arrays_ext(distribute)
             robin_bcs = RobinBC[RobinBC("displ", _p_robin_flux, "sset_4")]
         )
     end
+
+    @testset "Matrix-free assembler, inplace = $inplace, $func" for (inplace, func) in (
+        (false, stiffness), (true, stiffness_action!), (false, flux_tangent), (false, symmetric_flux_tangent)
+    )
+        fixed(_, _) = 0.
+        dbcs = DirichletBC[
+            DirichletBC("displ_x", fixed; nodeset_name = "nset_3"),
+            DirichletBC("displ_y", (X, _) -> 1.e-3 * X[1]; nodeset_name = "nset_3"),
+        ]
+        test_partitioned_matrix_free(
+            ranks, dir, "mechanics_coarse.g",
+            Mechanics(PlaneStrain()), V -> VectorFunction(V, "displ"), dbcs;
+            inplace = inplace, stiffness_operator = MatrixFreeOperator(func),
+            robin_bcs = RobinBC[RobinBC("displ", _p_robin_flux, "sset_4")]
+        )
+    end
+    @testset "Matrix-free Chebyshev" test_partitioned_chebyshev(ranks, dir)
 
     @testset "Block assembler, inplace = $inplace" for inplace in (false, true)
         test_partitioned_block_assembler(ranks, dir, inplace)

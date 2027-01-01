@@ -744,16 +744,33 @@ end
 """
     build_app(; path = pwd())
 
-Compile the app project in `path` to an executable with JuliaC.
+Install the packages of the app project in `path`, and compile it to an executable with JuliaC.
 """
 function build_app(; path::String = pwd())
+    run(`julia --project=$path -e "using Pkg; Pkg.instantiate()"`)
     run(`julia --project=$path $(joinpath(path, "build.jl"))`)
 end
 
+# The last builds that are not lazy, which --trim does not support. Keep in step with
+# examples/app/Project.toml.
+const _TRIM_JLL_PINS = (
+    (name = "Bzip2", uuid = "6e34b625-4abd-537c-b88f-471c36dfa7a0", version = "1.0.9+0"),
+    (name = "Libiconv", uuid = "94ce4f54-9a6c-5748-9c1c-f9c7231a4531", version = "1.18.0+0"),
+    (name = "Lz4", uuid = "5ced341a-0733-55b8-9ab6-a4889d929147", version = "1.11.1+0")
+)
+
+"""
+    generate_app(name; backends = ["cpu"], dimension = 2, directory = pwd(), num_fields = 1, trim = true)
+
+Create a project for an app with `dimension` spatial dimensions and `num_fields` fields per node
+in `directory`. [`build_app`](@ref) compiles it. `backends` can also have `"cuda"`, `"mpi"` and `"rocm"`.
+"""
 function generate_app(
     name::String;
     backends::Vector{String} = ["cpu"],
+    dimension::Int = 2,
     directory::String = pwd(),
+    num_fields::Int = 1,
     trim::Bool = true
 )
     path = joinpath(directory, name)
@@ -763,13 +780,16 @@ function generate_app(
     mkdir(path)
     mkdir(joinpath(path, "src"))
 
+    version = pkgversion(@__MODULE__)
     compats = Pair{String, String}[
         "Exodus" => "0.15",
-        "FiniteElementContainers" => "0.15"
+        "FiniteElementContainers" => "$(version.major).$(version.minor)",
+        "JuliaC" => "0.3"
     ]
     deps = Pair{String, String}[
         "Exodus" => "f57ae99e-f805-4780-bdca-96e224be1e5a",
-        "FiniteElementContainers" => "d08262e4-672f-4e7f-a976-f2cea5767631"
+        "FiniteElementContainers" => "d08262e4-672f-4e7f-a976-f2cea5767631",
+        "JuliaC" => "acedd4c2-ced6-4a15-accc-2607eb759ba2"
     ]
 
     if "cuda" in backends
@@ -778,12 +798,23 @@ function generate_app(
     end
 
     if "mpi" in backends
+        push!(compats, "PartitionedArrays" => "0.5")
         push!(deps, "PartitionedArrays" => "5a9dfac6-5c52-46f7-8278-5e2210713be9")
     end
 
     if "rocm" in backends
         push!(compats, "AMDGPU" => "2")
         push!(deps, "AMDGPU" => "21141c5a-9bdb-4563-92ae-f87d6854732e")
+    end
+
+    sources_string = ""
+    if trim
+        sources_string = "\n[sources]\n"
+        for (; name, uuid, version) in _TRIM_JLL_PINS
+            push!(deps, "$(name)_jll" => uuid)
+            url = "https://github.com/JuliaBinaryWrappers/$(name)_jll.jl.git"
+            sources_string *= "$(name)_jll = {rev = \"$name-v$version\", url = \"$url\"}\n"
+        end
     end
 
     sort!(compats; by = x -> x[1])
@@ -804,8 +835,7 @@ function generate_app(
     [deps]
     $(deps_string)
     [compat]
-    $(compats_string)
-    """
+    $(compats_string)$(sources_string)"""
 
     open(joinpath(path, "Project.toml"), "w") do io
         print(io, toml)
@@ -820,9 +850,10 @@ function generate_app(
         using FiniteElementContainers
 
         function app_main(ARGS::Vector{String})
-            app = AT.App(\"$(name)\")
+            app = AT.App{$dimension, $num_fields}(\"$(name)\")
             sim = AT.setup(app, ARGS)
             println(sim.log_file.io, "Setup complete")
+            close(sim.log_file)
         end
 
         function @main(ARGS::Vector{String})

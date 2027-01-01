@@ -32,9 +32,10 @@ function assemble_stiffness!(
 end
 
 @inline function _check_matrix_assembly_supported(asm, fname::AbstractString)
-  if asm isa SparseMatrixAssembler && _is_matrix_free(asm)
-    error("$fname called on a matrix-free SparseMatrixAssembler.  " *
-          "Re-create the assembler with matrix_free=false to enable matrix assembly.")
+  if _is_matrix_free(asm)
+    error("$fname called on a matrix-free assembler.  " *
+          "Use a SparseMatrixAssembler with matrix_free=false to enable matrix assembly, " *
+          "or the operators of a MatrixFreeAssembler.")
   end
 end
 

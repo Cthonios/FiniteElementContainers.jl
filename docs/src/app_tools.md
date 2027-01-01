@@ -113,9 +113,9 @@ Many keys contain spaces and have to be quoted in TOML.
 `AT.generate_app("MyApp")` creates a project with a skeleton and a `build.jl`, which `AT.build_app(; path = "MyApp")` uses to compile an
 executable with [JuliaC](https://github.com/JuliaLang/JuliaC.jl). `AT.run_app(args; path = "MyApp")` runs it.
 
-!!! warning "Edit the generated project first"
-    In `src/MyApp.jl`, replace `AT.App("MyApp")` by `AT.App{D, N}("MyApp")` with your dimension and number
-    of fields. In `Project.toml`, set the `[compat]` entry of `FiniteElementContainers` to the version you use.
+The app is for two dimensions and one field per node. Set others with `dimension` and `num_fields`. The skeleton
+only reads the input file and the mesh, so add your physics and solver to `src/MyApp.jl`. It reads TOML files. For YAML files, load YAML.jl as
+`examples/app` does.
 
 ## Trimmed executables
 
@@ -155,7 +155,8 @@ Trimming only works if the compiler can infer every call that is reachable from 
     The build scripts set `rpath = "@bundle"` and an `output_dir`, which makes the executable use the libraries in `build/` instead of those of the
     Julia installation. Copy the whole `build` directory, not only the executable.
 
-Pin `Libiconv_jll` to v1.18.0, as `examples/app/Project.toml` does.
+Projects of `AT.generate_app` have the necessary pins of JLL packages. In others, pin `Libiconv_jll` to v1.18.0, `Bzip2_jll` to v1.0.9+0 and `Lz4_jll` to v1.11.1, as `examples/app/Project.toml` does. Their later builds load lazily,
+which `--trim` does not support.
 
 ## API
 

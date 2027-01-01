@@ -71,6 +71,26 @@ by `JxW`. Pass it to [`assemble_scalar!`](@ref).
 """
 function energy end
 """
+    flux_tangent(physics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el)
+
+Kernel returning the derivative of the flux ``P`` with respect to the field gradient ``∇u`` at a
+quadrature point, multiplied by `JxW`, where the residual is ``∫ P(∇u) : ∇v``. It is an `SMatrix` with
+`NF * ND` rows and columns in the order of `vec(interpolate_field_gradients(physics, interps, u_el))`. In solid
+mechanics this is `JxW * extract_stiffness(formulation, ∂P/∂F)`.
+
+A [`MatrixFreeAssembler`](@ref) with `stiffness_operator = MatrixFreeOperator(flux_tangent)` stores it, so that
+products do not evaluate the physics. The stiffness must not have other terms, e.g. of the values of the field.
+If the tangent is symmetric, [`symmetric_flux_tangent`](@ref) needs about half of the storage.
+"""
+function flux_tangent end
+"""
+$(TYPEDSIGNATURES)
+The same as [`flux_tangent`](@ref), which is the kernel to implement, for tangents with major symmetry, e.g. of
+hyperelasticity and associated plasticity. With `MatrixFreeOperator(symmetric_flux_tangent)` only one triangle is stored.
+The symmetry is not checked. The products are wrong without it.
+"""
+@inline symmetric_flux_tangent(args::Vararg{Any, N}) where N = flux_tangent(args...)
+"""
     mass(physics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el)
     mass(assembler)
 
