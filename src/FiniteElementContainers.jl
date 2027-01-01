@@ -125,8 +125,10 @@ export evolve!
 # Meshes
 export FileMesh
 export StructuredMesh
+export T8codeMesh
 export UnstructuredMesh
 export block_names
+export coarsen
 export element_blocks
 export element_ids
 export linear_mesh
@@ -134,7 +136,9 @@ export nodal_coordinates
 export nodesets # rename to boundary_nodes
 export num_dimensions
 export num_nodes
+export refine
 export sidesets # rename to boundary_facets or something like that
+export transfer_field!
 
 # Parameters
 export Parameters

@@ -875,7 +875,26 @@ function test_partitioned_arrays_ext(distribute)
     return nothing
 end
 
+# ParaView and epu find the files of the ranks by their names
+function test_partitioned_output_names()
+    mktempdir() do dir
+        serial_mesh = StructuredMesh("quad", (0., 0.), (1., 1.), (9, 9))
+        for (num_ranks, first_file) in ((1, "output_1.e"), (4, "output_4.e.4.0"), (12, "output_12.e.12.00"))
+            mesh_file = joinpath(dir, "mesh_$num_ranks.g")
+            FEC.write_to_file(serial_mesh, mesh_file)
+            mesh = UnstructuredMesh(mesh_file, num_ranks, LinearIndices((num_ranks,)))
+            output_file = joinpath(dir, "output_$num_ranks.e")
+            pp = PostProcessor(output_file, mesh, true; extra_nodal_names = ["u"])
+            write_times(pp, 1, 0.)
+            FEC.close(pp)
+            @test isfile(joinpath(dir, first_file))
+            @test size(UnstructuredMesh(output_file).nodal_coords, 2) == 81
+        end
+    end
+end
+
 @testset "PartitionedArraysExt" begin
+    @testset "Output names" test_partitioned_output_names()
     test_partitioned_arrays_ext(identity)
 
     if "--test-mpi" in ARGS

@@ -35,6 +35,7 @@ GPUArrays = "0c68f7d7-f131-5f86-a1c3-88cf8149b2d7"
 Gmsh = "705231aa-382f-11e9-3f0c-b7cb4346fdeb"
 Metis = "2679e427-3c69-5b7f-982b-ece356f1e94b"
 PartitionedArrays = "5a9dfac6-5c52-46f7-8278-5e2210713be9"
+T8code = "d0cc0030-9a40-4274-8435-baadcfd54fa1"
 
 [extensions]
 AMDGPUExt = ["AMDGPU", "Adapt"]
@@ -44,6 +45,7 @@ GPUArraysExt = ["GPUArrays", "KernelAbstractions", "SparseArrays"]
 GmshExt = "Gmsh"
 MetisExt = "Metis"
 PartitionedArraysExt = "PartitionedArrays"
+T8codeExt = ["Gmsh", "T8code"]
 
 [compat]
 AMDGPU = "2"
@@ -69,6 +71,7 @@ ReferenceFiniteElements = "0.18"
 SparseArrays = "1"
 SparseMatricesCSR = "0.6"
 StaticArrays = "1"
+T8code = "0.8"
 TOML = "1"
 Tensors = "1"
 TimerOutputs = "0.5, 1"

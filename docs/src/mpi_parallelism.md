@@ -48,7 +48,8 @@ mesh = UnstructuredMesh("mpi_square.g", num_ranks, ranks)
 nothing # hide
 ```
 
-This splits the file with the Exodus tool `decomp` and reads one part per rank. Only Exodus files can be distributed.
+This splits the file with the Exodus tool `decomp` and reads one part per rank. Gmsh files can be distributed
+by [t8code](@ref "Adaptive meshes").
 The setup differs from the serial one in one place: the `DofManager` is created first and takes the Dirichlet conditions.
 
 ```@example mpi
@@ -116,7 +117,35 @@ and start the script with
 mpiexec -n 4 julia --project script.jl
 ```
 
+Also call `BLAS.set_num_threads(1)` from `LinearAlgebra` in the script. By default every rank starts a BLAS thread for
+each core once its vectors have more than about 10 000 entries, and the solver gets slower by orders of magnitude.
+
 `examples/parrays-example` in the repository is a complete script.
+
+## Adaptive meshes
+
+With `using Gmsh, T8code`, a Gmsh file of triangles or tetrahedra is distributed without `decomp`, and can be
+[refined and coarsened](@ref "Refining a mesh"). Each rank passes the ids of its own elements:
+
+```julia
+mesh = UnstructuredMesh(T8codeMesh(), "square.geo", num_ranks, ranks)
+refined, coarsened = tuple_of_arrays(map(mark_elements, mesh.mesh, partition(U)))
+new_mesh = refine(mesh, refined; coarsen_elements = coarsened)
+
+dof = DofManager(ScalarFunction(FunctionSpace(new_mesh, H1Field, Lagrange), "u"), dbcs)
+U_new = create_field(dof)
+transfer_field!(U_new, new_mesh, U, mesh)
+```
+
+`mark_elements` stands for a function that returns the ids to refine and to coarsen. The elements are
+distributed evenly again after each change, and the result does not depend on the number of ranks.
+`examples/adaptive_poisson` in the repository is a complete script.
+
+- All ranks have to call these functions.
+- Every rank has the whole mesh of the file, but only its own part of the refined mesh. Start from a
+  coarse file and refine it.
+- The parts follow the order of the elements in the file, so they are often not connected.
+- Ranks cannot be simulated in a single process.
 
 ## Limitations
 

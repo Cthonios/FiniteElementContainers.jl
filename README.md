@@ -30,6 +30,7 @@ If a backend is not functional, those tests will be skipped.
 
 Tests that need optional packages are off by default and can be turned on with the following flags
 * ```--test-gmsh``` tests that read meshes with Gmsh.jl
+* ```--test-t8code``` tests of the T8code.jl extension. This turns on ```--test-gmsh```
 * ```--test-parrays``` tests of the PartitionedArrays.jl extension
 * ```--test-mpi``` the PartitionedArrays.jl tests with MPI as well. This turns on ```--test-parrays```
 

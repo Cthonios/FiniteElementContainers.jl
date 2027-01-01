@@ -49,6 +49,45 @@ For Gmsh files:
 The keyword arguments `create_edges`, `create_faces` and `p_order` of `UnstructuredMesh` are accepted
 but have no effect yet. For a higher order mesh, create one with the mesh generator.
 
+## Refining a mesh
+
+With `using Gmsh, T8code`, `T8codeMesh` reads a Gmsh file into a
+[t8code](https://github.com/DLR-AMR/t8code) forest and `refine` splits its elements:
+
+```@example meshes
+using Gmsh, T8code
+coarse = UnstructuredMesh(T8codeMesh(), "square.geo")
+fine = refine(coarse) # all elements
+local_fine = refine(coarse, coarse.sideset_elems["boundary"]) # by element id
+map(mesh -> length(mesh.element_id_map), (coarse, fine, local_fine))
+```
+
+`refine` returns a new mesh with new element ids and keeps the blocks, node sets and side sets.
+The result has no hanging nodes. t8code does create them, also for triangles and tetrahedra, but
+the neighbors of refined elements are split to remove them.
+
+`coarsen` is the inverse. It only merges elements if all that came from the same one are given.
+To refine some elements and coarsen others at once, use the keyword `coarsen_elements` of `refine`.
+`transfer_field!` interpolates a nodal field on another mesh from the same file:
+
+```@example meshes
+u_coarse = H1Field(sum(coarse.nodal_coords; dims = 1))
+u_fine = H1Field(zeros(1, size(fine.nodal_coords, 2)))
+transfer_field!(u_fine, fine, u_coarse, coarse)
+@assert u_fine ≈ sum(fine.nodal_coords; dims = 1) # hide
+@assert length(coarsen(fine).element_id_map) == length(coarse.element_id_map) # hide
+length(coarsen(fine).element_id_map)
+```
+
+These functions also work on a mesh that is [distributed over MPI ranks](@ref "Adaptive meshes").
+
+- Only Tri3, Tri6, Tet4 and Tet10 elements are supported.
+- The refined mesh has the shape of the coarse one. New nodes on a curved boundary are on the
+  curved sides of quadratic elements, or the straight sides of linear ones, not on the geometry.
+- The elements of the file cannot be coarsened any further.
+- Only nodal fields can be transferred, not state variables or `HcurlField`s and `HdivField`s.
+- Use T8code 0.8. Later versions need MPICH 5, which the HDF5 library of Exodus.jl does not support.
+
 ## Accessing mesh data
 
 ```@example meshes
@@ -107,6 +146,13 @@ implement these methods for the resulting `FileMesh`:
 ```@autodocs
 Modules = [FiniteElementContainers]
 Pages = ["meshes/Meshes.jl", "meshes/StructuredMesh.jl", "meshes/UnstructuredMesh.jl", "meshes/Topology.jl", "meshes/Coloring.jl", "meshes/Exodus.jl"]
+Order = [:module, :type, :function]
+```
+
+### T8code extension
+
+```@autodocs
+Modules = [Main.t8code_ext]
 Order = [:module, :type, :function]
 ```
 
